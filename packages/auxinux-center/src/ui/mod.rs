@@ -319,10 +319,11 @@ pub struct App {
 }
 
 impl App {
-    /// Source affichee par la page Applications: Flathub, sauf si
-    /// l'installation DEB est activee ET choisie dans la liste deroulante.
+    /// Source affichee par la page Applications: Flathub, sauf si DEB est
+    /// choisi dans la liste deroulante (toujours offerte depuis la 0.7.0). A
+    /// chaque ouverture du centre, on repart de Flathub.
     pub fn apps_source(&self) -> &str {
-        if self.deb_apps && self.apps_source == SOURCE_DEB {
+        if self.apps_source == SOURCE_DEB {
             SOURCE_DEB
         } else {
             SOURCE_FLATHUB
