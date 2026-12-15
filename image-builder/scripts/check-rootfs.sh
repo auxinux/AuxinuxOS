@@ -24,6 +24,10 @@ ROOTFS="${1:?usage: check-rootfs.sh ROOTFS}"
 ARCH="${AUXINUX_ARCH:-$(dpkg --print-architecture 2>/dev/null || echo amd64)}"
 PACKAGE_NAMES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/package-names.sh"
 
+# Les commandes du chroot repondent en C (anglais): « by auxinuxos-release »
+# (dpkg-divert), « Candidate: » (apt-cache policy). Sur un hote de build en
+# francais (homedev, 2026-12-15), sudo transmet LANG: la premiere verification
+# echouait a tort, la seconde etait sautee en silence.
 FAILURES=0
 
 fail() {
@@ -68,7 +72,7 @@ need_any() {
 
 need_package() {
   local pkg="$1" why="$2"
-  if sudo chroot "${ROOTFS}" dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
+  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
       | grep -q "install ok installed"; then
     ok "paquet ${pkg}"
   else
@@ -80,7 +84,7 @@ need_package() {
 # un script de construction ne recevrait aucune mise a jour.
 need_owned() {
   local path="$1" pkg="$2" why="$3"
-  if sudo chroot "${ROOTFS}" dpkg-query -S "${path}" 2>/dev/null | grep -q "^${pkg}: ${path}$"; then
+  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -S "${path}" 2>/dev/null | grep -q "^${pkg}: ${path}$"; then
     ok "${path} (paquet ${pkg})"
   else
     fail "${path} n'appartient pas au paquet ${pkg} — ${why}"
@@ -89,7 +93,7 @@ need_owned() {
 
 refuse_package() {
   local pkg="$1" why="$2"
-  if sudo chroot "${ROOTFS}" dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
+  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
       | grep -q "install ok installed"; then
     fail "paquet ${pkg} present alors qu'il doit etre absent — ${why}"
   else
@@ -256,7 +260,7 @@ if [[ "${ARCH}" == "amd64" ]]; then
   need_file /etc/apt/sources.list.d/virtua.sources "Virtua Desktop ne recevrait aucune mise a jour"
   need_owned /etc/apt/sources.list.d/virtua.sources auxinuxos-release "la source Virtua ne suivrait pas les versions d AuxiNux OS"
   for pkg in auxinux-virtua-desktop qemu-system-x86 qemu-utils ovmf swtpm freerdp3-x11; do
-    if sudo chroot "${ROOTFS}" dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'install ok installed'; then
+    if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'install ok installed'; then
       ok "${pkg} installe"
     else
       fail "${pkg} absent: pas de Windows 11 ni de mode Unifie dans Virtua Desktop"
@@ -265,13 +269,13 @@ if [[ "${ARCH}" == "amd64" ]]; then
 fi
 # os-release est DETOURNE de base-files (dpkg -S repond alors
 # « auxinuxos-release, base-files: ... »): c'est le detournement qu'on verifie.
-if sudo chroot "${ROOTFS}" dpkg-divert --list /usr/lib/os-release 2>/dev/null | grep -q 'by auxinuxos-release'; then
+if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-divert --list /usr/lib/os-release 2>/dev/null | grep -q 'by auxinuxos-release'; then
   ok "/usr/lib/os-release detourne par auxinuxos-release"
 else
   fail "/usr/lib/os-release non detourne par auxinuxos-release — une mise a jour de base-files remplacerait « AuxiNux OS » par « Debian »"
 fi
 if [[ -n "${AUXINUX_RELEASE:-}" ]]; then
-  got="$(sudo chroot "${ROOTFS}" dpkg-query -W -f='${Version}' auxinuxos-release 2>/dev/null)"
+  got="$(sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -W -f='${Version}' auxinuxos-release 2>/dev/null)"
   if [[ "${got}" == "${AUXINUX_RELEASE}" ]]; then ok "edition ${got}"
   else fail "auxinuxos-release ${got:-absent} au lieu de l'edition ${AUXINUX_RELEASE} construite"; fi
 fi
@@ -288,8 +292,8 @@ need_setting /usr/lib/os-release '^VARIANT_ID=auxinuxos$' \
 # Noyau: celui de la suite prod « kernel » au moment du build, jamais un
 # noyau en retard (exigence d'aporler pour la 0.3.0: « le dernier kernel de
 # notre depot en prod »). Les listes apt du chroot sont celles du build.
-kernel_got="$(sudo chroot "${ROOTFS}" dpkg-query -W -f='${Version}' kernel-auxinuxos 2>/dev/null || true)"
-kernel_cand="$(sudo chroot "${ROOTFS}" apt-cache policy kernel-auxinuxos 2>/dev/null \
+kernel_got="$(sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -W -f='${Version}' kernel-auxinuxos 2>/dev/null || true)"
+kernel_cand="$(sudo env LC_ALL=C chroot "${ROOTFS}" apt-cache policy kernel-auxinuxos 2>/dev/null \
   | sed -n 's/^ *Candidate: //p')"
 if [[ -z "${kernel_got}" ]]; then
   fail "kernel-auxinuxos absent"
@@ -578,7 +582,7 @@ if [[ -z "${initrd}" ]]; then
 # Invisible en PC (lsinitramfs finit avant), systematique sous emulation ARM
 # (1re ISO arm64, 2026-10-25): le theme etait present et le controle disait
 # l'inverse.
-elif [[ "$(sudo chroot "${ROOTFS}" lsinitramfs "/boot/$(basename "${initrd}")" 2>/dev/null \
+elif [[ "$(sudo env LC_ALL=C chroot "${ROOTFS}" lsinitramfs "/boot/$(basename "${initrd}")" 2>/dev/null \
             | grep -c 'usr/share/plymouth/themes/auxinux/auxinux.script')" -gt 0 ]]; then
   ok "$(basename "${initrd}"): theme Plymouth auxinux present"
 else
@@ -598,7 +602,7 @@ fi
 
 if [[ "${ARCH}" == "amd64" ]]; then
   echo "-- Couche Windows"
-  if sudo chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -qx i386; then
+  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -qx i386; then
     ok "architecture i386"
   else
     fail "architecture i386 — wine32 absent, donc aucune application Windows 32 bits"
@@ -606,12 +610,12 @@ if [[ "${ARCH}" == "amd64" ]]; then
   need_package wine "couche de compatibilite Windows"
 else
   echo "-- Edition ARM (${ARCH}): UEFI seulement, sans couche Windows"
-  if sudo chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -q .; then
-    fail "architecture etrangere declaree ($(sudo chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | paste -sd' ')) — l'Edition ARM n'en a aucune"
+  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -q .; then
+    fail "architecture etrangere declaree ($(sudo env LC_ALL=C chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | paste -sd' ')) — l'Edition ARM n'en a aucune"
   else
     ok "aucune architecture etrangere"
   fi
-  i386_pkgs="$(sudo chroot "${ROOTFS}" dpkg-query -W -f='${binary:Package}\n' 2>/dev/null | grep ':i386$' | paste -sd' ' || true)"
+  i386_pkgs="$(sudo env LC_ALL=C chroot "${ROOTFS}" dpkg-query -W -f='${binary:Package}\n' 2>/dev/null | grep ':i386$' | paste -sd' ' || true)"
   if [[ -n "${i386_pkgs}" ]]; then
     fail "paquets i386 installes: ${i386_pkgs}"
   else
@@ -727,7 +731,7 @@ refuse_file /etc/xdg/autostart/auxinux-install.desktop \
   "l'installateur s'ouvrirait par-dessus l'ecran d'accueil, deux fenetres empilees"
 
 echo "-- Compte live"
-live_uid="$(sudo chroot "${ROOTFS}" id -u auxinux 2>/dev/null || true)"
+live_uid="$(sudo env LC_ALL=C chroot "${ROOTFS}" id -u auxinux 2>/dev/null || true)"
 if [[ "${live_uid}" == "60000" ]]; then
   ok "compte live a l'UID 60000"
 else
