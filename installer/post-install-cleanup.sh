@@ -367,11 +367,12 @@ if [ -d "${esp}/EFI" ]; then
   fi
 fi
 
-# 7. Restaure la politique APT du systeme installe. Pendant l'installation, le
-#    module enableapt a mis APT_ENABLED=1 (pour permettre l'install de GRUB);
-#    on remet la valeur par defaut (apt redirige vers auxi).
+# 7. Politique APT du systeme installe: apt direct ACTIF par defaut depuis la
+#    0.7.0 (instantane avant chaque transaction, auxinuxos-release protege).
+#    Ecrite explicitement: l'image, Calamares (module enableapt) et
+#    l'installateur maison y ont chacun touche pendant l'installation.
 mkdir -p "${prefix}/etc/auxinux"
-printf 'APT_ENABLED=0\n' > "${prefix}/etc/auxinux/apt.conf"
+printf 'APT_ENABLED=1\n' > "${prefix}/etc/auxinux/apt.conf"
 
 # 8. Securite (ceinture+bretelles): retire toute source APT LOCALE residuelle
 #    (media d'installation file:/cdrom:). Normalement sources-media-unmount l'a

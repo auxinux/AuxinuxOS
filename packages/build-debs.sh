@@ -319,6 +319,12 @@ REL_RECOMMENDS=""
 if [[ "${ARCH}" == "amd64" ]]; then
   REL_RECOMMENDS="auxinux-virtua-desktop, qemu-system-x86, qemu-utils, ovmf, swtpm, freerdp3-x11"
 fi
+# Protected: yes (0.7.0, apt direct actif par defaut): dpkg refuse de retirer
+# ce paquet, et apt refuse de retirer ce qu'il exige -- noyau, AuxiNux Shell,
+# auxi, le centre, Plymouth --, meme avec --allow-remove-essential (essaye sur
+# apt 3.0, 2026-12-15). Un `apt remove` mal lu ne peut plus emporter le
+# bureau. Retirer le paquet lui-meme reste possible, volontairement:
+# --allow-remove-essential puis « Yes, do as I say! ».
 cat >"${REL_ROOT}/DEBIAN/control" <<EOF
 Package: auxinuxos-release
 Version: ${RELEASE}
@@ -326,6 +332,7 @@ Architecture: ${ARCH}
 Maintainer: ${MAINTAINER}
 Section: admin
 Priority: important
+Protected: yes
 Depends: ${REL_DEPENDS}
 ${REL_RECOMMENDS:+Recommends: ${REL_RECOMMENDS}}
 Suggests: ${REL_SUGGESTS}

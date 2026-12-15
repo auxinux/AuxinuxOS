@@ -63,6 +63,11 @@ for app in auxioffice auxicorrect auxi-mail; do
   check "suggere ${app}" "$(field Suggests | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${app}")" "1"
 done
 
+echo "== 1 quinquies. Paquet protege (0.7.0, apt direct actif) =="
+check "Protected: yes" "$(field Protected)" "yes"
+check "postinst: apt direct active une fois en passant a 0.7.0" \
+  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c 'lt 0.7.0~')" "1"
+
 echo "== 1 quater. Cle du depot Brave pour Brave Origin (0.7.0) =="
 # Empreinte de brave.com/linux (brave-browser-archive-keyring.gpg), deja
 # verifiee par configure-apt-sources.sh jusqu'a la 0.5.0.
@@ -122,10 +127,17 @@ check "postinst: coupe le hook apt de snapper (doublons)" \
 # Le postinst lui-meme, sur une copie de /etc/default/snapper.
 mkdir -p "${WORK}/fakeroot/etc/default"
 printf 'SNAPPER_CONFIGS="root"\nDISABLE_APT_SNAPSHOT="no"\n' > "${WORK}/fakeroot/etc/default/snapper"
-sed "s|/etc/default/snapper|${WORK}/fakeroot/etc/default/snapper|g; s|systemctl|true|" <<<"${postinst}" > "${WORK}/postinst"
+mkdir -p "${WORK}/fakeroot/etc/auxinux"
+sed "s|/etc/default/snapper|${WORK}/fakeroot/etc/default/snapper|g; s|/etc/auxinux/apt.conf|${WORK}/fakeroot/etc/auxinux/apt.conf|g; s|systemctl|true|" <<<"${postinst}" > "${WORK}/postinst"
+printf 'APT_ENABLED=0\n' >"${WORK}/fakeroot/etc/auxinux/apt.conf"
 sh "${WORK}/postinst" configure
 check "postinst: DISABLE_APT_SNAPSHOT passe a yes" "$(grep -c '^DISABLE_APT_SNAPSHOT="yes"$' "${WORK}/fakeroot/etc/default/snapper")" "1"
 check "postinst: le reste intact" "$(grep -c '^SNAPPER_CONFIGS="root"$' "${WORK}/fakeroot/etc/default/snapper")" "1"
+check "postinst: 1re installation, apt.conf intact" "$(cat "${WORK}/fakeroot/etc/auxinux/apt.conf")" "APT_ENABLED=0"
+sh "${WORK}/postinst" configure 0.7.0+20261215
+check "postinst: depuis 0.7.0, apt=false respecte" "$(cat "${WORK}/fakeroot/etc/auxinux/apt.conf")" "APT_ENABLED=0"
+sh "${WORK}/postinst" configure 0.6.0+20261112
+check "postinst: depuis 0.6.0, apt direct active" "$(cat "${WORK}/fakeroot/etc/auxinux/apt.conf")" "APT_ENABLED=1"
 
 echo "== 3. Kiorc quitte le paquet du centre =="
 CDEB="${WORK}/out/auxinux-center_${VERSION}_amd64.deb"

@@ -17,7 +17,26 @@ is_english() {
   [[ "${lang}" == en || "${lang}" == en_* || "${lang}" == en.* ]]
 }
 
+# APT direct (defaut depuis la 0.7.0): le vrai apt, sans detour. Seul ajout,
+# a un terminal et pour `install`: rappeler que les applications ont une
+# version Flathub (isolee, plus recente que celle de Debian stable). Une
+# ligne, sur stderr, sans rien changer a ce qu'apt fait.
 if [[ -r "${conf}" ]] && grep -Eq '^APT_ENABLED=1$' "${conf}"; then
+  if [[ -t 2 ]]; then
+    for arg in "$@"; do
+      case "${arg}" in
+        -*) ;;
+        install)
+          if is_english; then
+            echo "Tip: for applications, « auxi install NAME » installs the Flathub version (sandboxed, more recent)." >&2
+          else
+            echo "Astuce : pour les applications, « auxi install NOM » installe la version Flathub (isolée, plus récente)." >&2
+          fi
+          break ;;
+        *) break ;;
+      esac
+    done
+  fi
   exec "${real}" "$@"
 fi
 

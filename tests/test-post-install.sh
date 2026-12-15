@@ -136,7 +136,8 @@ GREETD
 
   mkdir -p "${t}/etc/calamares/modules"
   touch "${t}/etc/calamares/modules/partition.conf"
-  printf 'APT_ENABLED=1\n' > "${t}/etc/auxinux/apt.conf"
+  # Valeur quelconque laissee par l'installation: le script ecrit la sienne.
+  printf 'APT_ENABLED=0\n' > "${t}/etc/auxinux/apt.conf"
   printf 'deb file:/cdrom trixie main\n' > "${t}/etc/apt/sources.list.d/media.list"
 
   # /boot tel que grub-install et l'installation du noyau le laissent.
@@ -209,8 +210,8 @@ check "live-boot purge de la cible" \
   "$(grep -c 'live-boot' "${CHROOT_LOG}")" "1"
 check "initramfs regenere apres la purge" \
   "$(grep -c 'update-initramfs' "${CHROOT_LOG}")" "1"
-check "politique APT retablie" \
-  "$(cat "${TARGET}/etc/auxinux/apt.conf")" "APT_ENABLED=0"
+check "politique APT: apt direct actif (0.7.0)" \
+  "$(cat "${TARGET}/etc/auxinux/apt.conf")" "APT_ENABLED=1"
 check "source APT locale retiree" \
   "$([[ -e "${TARGET}/etc/apt/sources.list.d/media.list" ]] && echo present || echo absent)" "absent"
 

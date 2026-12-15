@@ -40,6 +40,14 @@ chmod +x "${WORK}/apt-get"
 
 printf '# socle\npolkit-kde-agent-1\nxdg-desktop-portal-wlr  # portail\n\n' >"${WORK}/socle.list"
 export AUXI_SOCLE_LIST="${WORK}/socle.list"
+# /etc/apt simule (depots tiers, 0.7.0): jamais celui de la machine de test.
+mkdir -p "${WORK}/apt/sources.list.d"
+printf 'Types: deb\nURIs: https://dep.auxinux.ca/DEBIAN\nSuites: trixie\nComponents: main\n' \
+  >"${WORK}/apt/sources.list.d/auxinux-debian.sources"
+printf 'Types: deb\nURIs: https://brave-browser-apt-release.s3.brave.com\nSuites: stable\n' \
+  >"${WORK}/apt/sources.list.d/brave-browser-release.sources"
+export AUXI_APT_ETC="${WORK}/apt"
+export AUXI_THIRD_PARTY_STATE="${WORK}/apt-third-party"
 
 source "${AUXI_BIN}" >/dev/null
 set +e
@@ -129,6 +137,7 @@ check "7 paquets AuxiNux presents" "$(line paquets | cut -f1,4)" $'ok\t7 paquets
 check "dependances presentes (alternative satisfaite, gvfs-backends absent des depots)" "$(line dependances | cut -f1)" "ok"
 check "gvfs-backends signale sans effet" "$(line dependances | cut -f5 | grep -c 'gvfs-backends')" "1"
 check "fichiers intacts" "$(line fichiers | cut -f1)" "ok"
+check "depots: Debian, AuxiNux et Brave seulement" "$(line depots | cut -f1)" "ok"
 check "rien a reparer" "$(tail -n1 <<<"${out}")" $'reparable\tnon'
 lacks "aucune modification" "apt-get"
 
@@ -218,6 +227,44 @@ check "dans cet ordre" "$(grep -nE 'with-new-pkgs|install -- auxinux-shell' "${C
 reset_state
 run run_osupdate
 lacks "rien de retenu: aucune installation" "install --"
+
+echo "== 9. Depots APT tiers (0.7.0): signales, jamais repares =="
+reset_state
+cat >"${WORK}/apt/sources.list.d/docker.sources" <<'SRC'
+# Docker
+Types: deb
+URIs: https://Download.Docker.com/linux/debian
+Suites: trixie
+
+Types: deb
+URIs: https://desactive.example.org/x
+Suites: trixie
+Enabled: no
+SRC
+printf 'deb [arch=amd64 signed-by=/x.gpg] https://pkgs.netbird.io/debian stable main\n# deb https://commente.example.com x y\ndeb file:/cdrom trixie main\n' \
+  >"${WORK}/apt/sources.list.d/netbird.list"
+run run_check --porcelain
+check "sort en 1 (attention)" "${rc}" "1"
+check "depots tiers signales" "$(line depots | cut -f1,4)" $'attention\tdépôts tiers: docker.sources (download.docker.com), netbird.list (pkgs.netbird.io)'
+check "pas reparable" "$(tail -n1 <<<"${out}")" $'reparable\tnon'
+run run_sources --porcelain
+check "auxi sources --porcelain" "${out}" $'docker.sources\tdownload.docker.com\nnetbird.list\tpkgs.netbird.io'
+# --notice (hook apt): chaque depot signale UNE fois (AUXI_NOTICE_ALWAYS
+# remplace le terminal du vrai `apt update`).
+export AUXI_NOTICE_ALWAYS=1
+run run_sources --notice
+check "notice: deux nouveaux depots et le conseil" "$(grep -c '^  ' <<<"${out}")" "3"
+check "notice: nomme docker" "$(grep -c 'docker.sources (download.docker.com)' <<<"${out}")" "1"
+check "notice: etat memorise" "$(wc -l <"${AUXI_THIRD_PARTY_STATE}" | tr -d ' ')" "2"
+run run_sources --notice
+check "notice: deja signales, silence" "${out}" ""
+printf 'deb https://repo.example.net/x stable main\n' >"${WORK}/apt/sources.list.d/autre.list"
+run run_sources --notice
+check "notice: seulement le nouveau" "$(grep -c '(' <<<"${out}")" "1"
+check "notice: le nouveau est nomme" "$(grep -c 'autre.list (repo.example.net)' <<<"${out}")" "1"
+unset AUXI_NOTICE_ALWAYS
+rm -f "${WORK}/apt/sources.list.d/autre.list"
+rm -f "${WORK}/apt/sources.list.d/docker.sources" "${WORK}/apt/sources.list.d/netbird.list"
 
 if [[ "${fail}" -eq 0 ]]; then
   echo "test-auxi-check: OK"

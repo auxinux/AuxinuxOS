@@ -27,6 +27,14 @@ case "$1" in
     if [ -f /boot/grub/grub.cfg ] && command -v update-grub >/dev/null 2>&1; then
       update-grub >/dev/null 2>&1 || true
     fi
+    # APT direct actif par defaut depuis la 0.7.0 (decision d'aporler,
+    # 2026-12-15). UNE fois, au passage depuis une version anterieure: ensuite,
+    # `sudo auxi set apt=false` est respecte. /etc/auxinux/apt.conf n'est pas
+    # un conffile (l'installateur l'ecrit), d'ou ce passage ici.
+    if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 0.7.0~ &&
+       [ -f /etc/auxinux/apt.conf ] && grep -qx 'APT_ENABLED=0' /etc/auxinux/apt.conf; then
+      printf 'APT_ENABLED=1\n' >/etc/auxinux/apt.conf
+    fi
     if [ -d /run/systemd/system ]; then
       systemctl daemon-reload >/dev/null 2>&1 || true
     fi

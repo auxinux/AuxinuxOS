@@ -630,8 +630,14 @@ for unit in zramswap.service systemd-oomd.service fstrim.timer sddm.service \
 done
 cleanup_chroot_api_filesystems
 
+# APT direct ACTIF par defaut depuis la 0.7.0 (decision d'aporler,
+# 2026-12-15): chaque transaction dpkg pose deja un instantane (hook
+# 80auxinux-snapshot), et auxinuxos-release est protege (Protected: yes), ce qui
+# empeche apt de retirer le noyau, le Shell ou le centre. `auxi` reste la
+# commande recommandee (Flathub d'abord); `sudo auxi set apt=false` remet le
+# renvoi vers auxi.
 sudo install -d -m 0755 "${ROOTFS_DIR}/etc/auxinux"
-printf 'APT_ENABLED=0\n' | sudo tee "${ROOTFS_DIR}/etc/auxinux/apt.conf" >/dev/null
+printf 'APT_ENABLED=1\n' | sudo tee "${ROOTFS_DIR}/etc/auxinux/apt.conf" >/dev/null
 
 # Verification AVANT la compression: chaque fonction annoncee a l'utilisateur
 # doit etre reellement presente dans l'image. C'est le controle le moins cher
