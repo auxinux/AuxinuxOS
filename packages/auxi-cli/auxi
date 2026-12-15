@@ -73,7 +73,7 @@ Usage:
   auxi clean
   auxi autoclean
   auxi snapshot [DESCRIPTION]
-  auxi snapshots
+  auxi snapshots [delete NUMBER]
   auxi rollback [NUMBER] [--yes]
   auxi rollback-cleanup [--yes]
   auxi set apt=true|false
@@ -134,7 +134,7 @@ Usage:
   auxi clean
   auxi autoclean
   auxi snapshot [DESCRIPTION]
-  auxi snapshots
+  auxi snapshots [delete NUMÉRO]
   auxi rollback [NUMÉRO] [--yes]
   auxi rollback-cleanup [--yes]
   auxi set apt=true|false
@@ -514,7 +514,62 @@ run_snapshot() {
 
 run_snapshot_list() {
   require_snapshots
-  snapper -c "${SNAPPER_CONFIG}" list
+  case "${1:-}" in
+    "") snapper -c "${SNAPPER_CONFIG}" list ;;
+    delete) shift; run_snapshot_delete "$@" ;;
+    *) say_err "Usage: auxi snapshots [delete NUMÉRO]" "Usage: auxi snapshots [delete NUMBER]"; exit 64 ;;
+  esac
+}
+
+# auxi snapshots delete NUMERO (0.7.0, page Restauration du centre): libere la
+# place d'un point de restauration. Snapper le permet deja; ce que ce
+# chemin ajoute, ce sont les refus qui protegent le retour en arriere:
+#   - jamais l'etat d'origine (« Installation initiale »): c'est le recours
+#     ultime, celui qu'on cherche quand tout le reste a echoue;
+#   - jamais l'instantane sur lequel la machine a demarre (menu GRUB);
+#   - un point « pre » emporte son « post » (la paire n'a plus de sens seule,
+#     et le centre n'affiche que le « pre »).
+run_snapshot_delete() {
+  require_root_for_config snapshots delete "$@"
+  local number="${1:-}"
+  if [[ ! "${number}" =~ ^[0-9]+$ || "${number}" == 0 ]]; then
+    say_err "Numéro d'instantané invalide: ${number}" "Invalid snapshot number: ${number}"
+    exit 64
+  fi
+  local cmdline="${AUXI_PROC_CMDLINE:-/proc/cmdline}"
+  if grep -qw 'auxinux.snapshot=1' "${cmdline}" 2>/dev/null \
+     && grep -Eq "(@snapshots|\.snapshots)/${number}/snapshot" "${cmdline}" 2>/dev/null; then
+    say_err "Le système a démarré sur l'instantané ${number}: il ne peut pas être supprimé." \
+            "The system booted from snapshot ${number}: it cannot be deleted."
+    exit 65
+  fi
+  local csv
+  csv="$(snapper -c "${SNAPPER_CONFIG}" --machine-readable csv list 2>/dev/null)" || {
+    say_err "Lecture des instantanés impossible." "Could not read the snapshots."
+    exit 69
+  }
+  # Colonnes lues par leur NOM dans l'en-tete (leur ordre change entre les
+  # versions de snapper), et la description en DERNIER champ utile: elle peut
+  # contenir des virgules... sauf celles que le centre refuse a la creation.
+  local found desc posts
+  read -r found desc posts < <(awk -F',' -v n="${number}" '
+    NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+    $col["number"] == n { found = 1; d = (col["description"] ? $col["description"] : "") }
+    col["pre-number"] && $col["pre-number"] == n && $col["type"] == "post" { p = p (p ? "," : "") $col["number"] }
+    END { gsub(/ /, "_", d); print (found ? "oui" : "non"), (d == "" ? "-" : d), (p == "" ? "-" : p) }' <<<"${csv}")
+  if [[ "${found}" != oui ]]; then
+    say_err "Instantané ${number} introuvable." "Snapshot ${number} not found."
+    exit 69
+  fi
+  if [[ "${desc}" == Installation_initiale* ]]; then
+    say_err "L'instantané ${number} est l'état d'origine du système: il est conservé." \
+            "Snapshot ${number} is the system's original state: it is kept."
+    exit 65
+  fi
+  local -a numbers=("${number}")
+  [[ "${posts}" == - ]] || IFS=',' read -ra numbers <<<"${number},${posts}"
+  snapper -c "${SNAPPER_CONFIG}" delete "${numbers[@]}"
+  say "Instantané ${number} supprimé." "Snapshot ${number} deleted."
 }
 
 # Restauration. Sur une disposition plate "@" (la notre), `snapper rollback`
@@ -2291,7 +2346,7 @@ case "${1:-}" in
     shift; run_snapshot "$@"
     ;;
   snapshots)
-    shift; run_snapshot_list
+    shift; run_snapshot_list "$@"
     ;;
   rollback)
     shift; run_rollback "$@"

@@ -6,6 +6,7 @@ Aucune suite automatisée complète n’est actuellement fournie.
 
 ```bash
 bash tests/test-rollback.sh
+bash tests/test-snapshot-delete.sh
 bash tests/test-auxi-noninteractive.sh
 bash tests/test-assistant-apply.sh
 bash tests/test-install-engine.sh

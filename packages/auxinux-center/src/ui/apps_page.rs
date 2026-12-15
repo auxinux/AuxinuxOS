@@ -23,12 +23,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .width(iced::Length::Fill);
 
     let kernel_view = app.apps_view == AppsView::Kernel;
+    let permissions_view = app.apps_view == AppsView::Permissions;
     let mut buttons: Vec<Element<Message>> = vec![
         widget::button::standard("Suggestions")
             .on_press(Message::ShowFeatured)
             .into(),
         widget::button::standard("Installées")
             .on_press(Message::ShowInstalled)
+            .into(),
+        widget::button::standard("Permissions")
+            .on_press(Message::ShowPermissions)
             .into(),
         widget::button::standard("Noyau")
             .on_press(Message::ShowKernel)
@@ -47,18 +51,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Applications",
         if kernel_view {
             "Noyaux AuxiNux: le noyau actif, les autres versions, les noyaux en essai"
+        } else if permissions_view {
+            "Ce que chaque application Flatpak a le droit de faire"
         } else {
             "Flatpak (Flathub) par défaut; paquets DEB au choix dans la liste"
         },
         buttons,
     );
 
-    // Vue Noyau: ni recherche ni source Flatpak/DEB, qui n'ont pas de sens ici.
-    if kernel_view {
+    // Vues Noyau et Permissions: ni recherche ni source Flatpak/DEB, qui
+    // n'ont pas de sens ici.
+    if kernel_view || permissions_view {
         return widget::Column::new()
             .spacing(16)
             .push(header)
-            .push(super::kernel_view::view(app))
+            .push(if kernel_view {
+                super::kernel_view::view(app)
+            } else {
+                super::permissions_view::view(app)
+            })
             .into();
     }
 
@@ -67,7 +78,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             match app.apps_view {
                 AppsView::Search(_) => "Recherche en cours…",
                 AppsView::Installed => "Lecture des applications installées…",
-                AppsView::Featured | AppsView::Kernel => "Chargement des suggestions…",
+                AppsView::Featured | AppsView::Kernel | AppsView::Permissions => {
+                    "Chargement des suggestions…"
+                }
             },
             widgets::stage_or_start(&app.apps_stage),
         ),

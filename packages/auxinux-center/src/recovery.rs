@@ -59,9 +59,37 @@ fn configured() -> Result<(), String> {
     Ok(())
 }
 
+/// Espace du disque systeme: (libre, total) en octets, lu par `df`. Demarre
+/// sur un instantane, la racine visible est en memoire: c'est la couche basse
+/// qui porte le vrai disque.
+fn espace_now() -> Option<(u64, u64)> {
+    let racine = if snapshot_boot_now().is_some() { SNAPSHOT_OVERLAY_LOWER } else { "/" };
+    parse_df(&run("df", &["-B1", "--output=avail,size", racine]).stdout)
+}
+
+/// Sortie de `df -B1 --output=avail,size`: un en-tete, puis « libre total ».
+fn parse_df(text: &str) -> Option<(u64, u64)> {
+    let line = text.lines().filter(|l| !l.trim().is_empty()).nth(1)?;
+    let mut it = line.split_whitespace();
+    let libre = it.next()?.parse().ok()?;
+    let total = it.next()?.parse().ok()?;
+    (total > 0).then_some((libre, total))
+}
+
+/// « 41,2 Go libres sur 118 Go » (unites decimales, comme les fabricants de
+/// disques et les gestionnaires de fichiers).
+pub fn espace_lisible((libre, total): (u64, u64)) -> String {
+    fn go(octets: u64) -> String {
+        let g = octets as f64 / 1e9;
+        let s = if g >= 100.0 { format!("{g:.0}") } else { format!("{g:.1}") };
+        format!("{} Go", s.replace('.', ","))
+    }
+    format!("{} libres sur {}", go(libre), go(total))
+}
+
 pub fn state() -> RecoveryState {
     if let Err(reason) = configured() {
-        return RecoveryState { available: false, reason, snapshots: Vec::new(), demarre_sur: None };
+        return RecoveryState { available: false, reason, snapshots: Vec::new(), demarre_sur: None, espace: None };
     }
 
     let out = run(
@@ -74,6 +102,7 @@ pub fn state() -> RecoveryState {
             reason: "lecture des instantanés impossible (droits insuffisants ?)".into(),
             snapshots: Vec::new(),
             demarre_sur: snapshot_boot_now(),
+            espace: espace_now(),
         };
     }
 
@@ -82,6 +111,7 @@ pub fn state() -> RecoveryState {
         reason: String::new(),
         snapshots: parse_csv(&out.stdout),
         demarre_sur: snapshot_boot_now(),
+        espace: espace_now(),
     }
 }
 
@@ -322,6 +352,19 @@ pub fn rollback(number: u32) -> ActionResult {
     }
 }
 
+/// Supprime un point de restauration (et le « post » de sa paire). Les refus
+/// (etat d'origine, instantane demarre) sont dans `auxi snapshots delete`:
+/// c'est lui qui s'execute en root.
+pub fn delete_snapshot(number: u32) -> ActionResult {
+    let n = number.to_string();
+    let out = run_pkexec(&["auxi", "snapshots", "delete", &n]);
+    if out.ok {
+        ActionResult::ok(format!("Point de restauration {number} supprimé"))
+    } else {
+        ActionResult::err(last_lines(&out.stderr))
+    }
+}
+
 fn last_lines(s: &str) -> String {
     let lines: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
     let start = lines.len().saturating_sub(6);
@@ -363,6 +406,16 @@ mod tests {
         assert_eq!(snaps.len(), 1);
         assert_eq!(snaps[0].description, "Installation initiale");
         assert!(!snaps[0].from_auxi);
+    }
+
+    #[test]
+    fn disk_space_is_read_from_df_and_said_in_go() {
+        let df = "    Avail     Size\n41234567890 118000000000\n";
+        assert_eq!(parse_df(df), Some((41_234_567_890, 118_000_000_000)));
+        assert_eq!(parse_df(""), None);
+        assert_eq!(parse_df("Avail Size\n12 0\n"), None);
+        assert_eq!(espace_lisible((41_234_567_890, 118_000_000_000)), "41,2 Go libres sur 118 Go");
+        assert_eq!(espace_lisible((900_000_000, 64_000_000_000)), "0,9 Go libres sur 64,0 Go");
     }
 
     #[test]

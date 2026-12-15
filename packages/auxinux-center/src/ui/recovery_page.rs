@@ -50,6 +50,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 "En cas de problème, choisissez le point le plus récent d'AVANT le \
                  problème. Vos fichiers personnels ne sont jamais touchés.",
             ));
+            // L'espace qui reste, et comment en regagner: supprimer les points
+            // dont on n'a plus besoin (snapper fait aussi le menage seul).
+            if let Some(espace) = state.espace {
+                col = col.push(widget::text::caption(format!(
+                    "Disque du système: {}. Supprimer un point dont vous n'avez \
+                     plus besoin libère sa place; les plus anciens sont aussi \
+                     retirés automatiquement.",
+                    crate::recovery::espace_lisible(espace)
+                )));
+            }
             let caches = points.len().saturating_sub(VISIBLES);
             for (i, point) in points.into_iter().enumerate() {
                 // L'etat d'origine reste toujours visible: c'est le retour
@@ -192,7 +202,30 @@ fn point_card(app: &App, point: Point) -> Element<'_, Message> {
 
     // Confirmation en deux temps sur la fiche concernee: pas de boite de
     // dialogue modale qui masquerait la date a laquelle on revient.
-    let action: Element<Message> = if app.pending_rollback == Some(point.number) {
+    // L'etat d'origine ne se supprime pas (auxi le refuse aussi): c'est le
+    // retour ultime.
+    let supprimable = point.origine != Origine::Installation;
+    let action: Element<Message> = if app.pending_delete == Some(point.number) {
+        widget::Column::new()
+            .spacing(6)
+            .push(widget::text::caption(
+                "Supprimer ce point? Vous ne pourrez plus revenir à cet état. \
+                 Votre système actuel et vos fichiers ne sont pas modifiés.",
+            ))
+            .push(
+                widget::Row::new()
+                    .spacing(8)
+                    .push(
+                        widget::button::destructive("Supprimer ce point")
+                            .on_press(Message::DeleteSnapshot(point.number)),
+                    )
+                    .push(
+                        widget::button::standard("Annuler")
+                            .on_press(Message::ConfirmDeleteSnapshot(None)),
+                    ),
+            )
+            .into()
+    } else if app.pending_rollback == Some(point.number) {
         widget::Column::new()
             .spacing(6)
             .push(widget::text::caption(
@@ -213,14 +246,24 @@ fn point_card(app: &App, point: Point) -> Element<'_, Message> {
             )
             .into()
     } else {
-        widget::button::standard("Restaurer")
-            .on_press(Message::ConfirmRollback(Some(point.number)))
-            .into()
+        let mut row = widget::Row::new().spacing(8).push(
+            widget::button::standard("Restaurer")
+                .on_press(Message::ConfirmRollback(Some(point.number))),
+        );
+        if supprimable {
+            row = row.push(
+                widget::button::text("Supprimer")
+                    .on_press(Message::ConfirmDeleteSnapshot(Some(point.number))),
+            );
+        }
+        row.into()
     };
 
     // En attente de confirmation, la question passe SOUS la fiche: a cote, elle
     // ecrasait le titre et la date en une colonne de quelques lettres.
-    let content: Element<Message> = if app.pending_rollback == Some(point.number) {
+    let content: Element<Message> = if app.pending_rollback == Some(point.number)
+        || app.pending_delete == Some(point.number)
+    {
         widget::Column::new().spacing(10).push(info).push(action).into()
     } else {
         widget::Row::new()
