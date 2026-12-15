@@ -66,7 +66,13 @@ done
 echo "== 1 quinquies. Paquet protege (0.7.0, apt direct actif) =="
 check "Protected: yes" "$(field Protected)" "yes"
 check "postinst: apt direct active une fois en passant a 0.7.0" \
-  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c 'lt 0.7.0~')" "1"
+  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c "grep -qx 'APT_ENABLED=0'")" "1"
+check "postinst: repli de GRUB (auxinux-bootcount) active" \
+  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c 'systemctl enable auxinux-bootcount.service')" "1"
+check "repli de GRUB: script GRUB, service et hook dans le paquet" \
+  "$(dpkg-deb -c "${DEB}" | grep -cE '\./(etc/grub.d/09_auxinux_bootcount|usr/lib/systemd/system/auxinux-bootcount.service|etc/kernel/postinst.d/zz-auxinux-bootcount|usr/lib/auxinux/auxinux-bootcount|etc/default/grub.d/51-auxinux-panic.cfg)$')" "5"
+check "script GRUB executable dans le paquet" \
+  "$(dpkg-deb -c "${DEB}" | awk '$NF=="./etc/grub.d/09_auxinux_bootcount"{print $1}')" "-rwxr-xr-x"
 
 echo "== 1 quater. Cle du depot Brave pour Brave Origin (0.7.0) =="
 # Empreinte de brave.com/linux (brave-browser-archive-keyring.gpg), deja

@@ -16,6 +16,7 @@ bash tests/test-post-install.sh
 bash tests/test-welcome.sh
 bash tests/test-verify-boot.sh
 bash tests/test-boot-sentinel.sh
+bash tests/test-bootcount.sh
 bash tests/test-profile.sh
 bash tests/test-hwcheck.sh
 bash tests/test-no-telemetry.sh
@@ -73,6 +74,11 @@ noir ; trop zélée, elle fait basculer en mode secours une machine qui démarre
 volontairement en console, ou une session live. Une session `tty` active ne doit
 jamais compter comme un succès — c’est l’état d’une machine déjà tombée sur la
 console de secours.
+
+`test-bootcount.sh` couvre le repli de GRUB quand un noyau ne démarre pas du
+tout (0.7.0). Le code GRUB y est simulé en bash ; le cas critique est un repli
+qui ne part plus : le noyau qui avait échoué, choisi à la main et qui démarre,
+ou un nouveau noyau installé, doivent l’effacer.
 
 `test-profile.sh` couvre les profils d’usage. Le cas critique : un réglage qui
 ne **part pas** quand on quitte un profil (la priorité temps réel audio qui

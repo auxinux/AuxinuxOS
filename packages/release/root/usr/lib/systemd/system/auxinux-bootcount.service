@@ -1,0 +1,17 @@
+# AuxiNux OS 0.7.0: le noyau et l'initramfs ont fait leur travail (les disques
+# sont montes). GRUB remet son compteur de tentatives a zero et retient ce
+# noyau comme le dernier qui a marche. Voir /usr/lib/auxinux/auxinux-bootcount.
+[Unit]
+Description=AuxiNux OS - demarrage du noyau confirme (repli de GRUB)
+After=local-fs.target
+RequiresMountsFor=/boot/efi /boot
+ConditionPathIsMountPoint=/boot/efi
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/auxinux/auxinux-bootcount good
+
+[Install]
+WantedBy=multi-user.target

@@ -134,6 +134,18 @@ need_exec /etc/initramfs-tools/scripts/local-bottom/auxinux-snapshot-overlay \
   "un instantane demarre depuis GRUB resterait en lecture seule et n'aboutirait pas"
 need_exec /etc/initramfs-tools/hooks/auxinux-snapshot-overlay \
   "le module overlay serait absent de l'initramfs"
+# Noyau qui ne demarre pas du tout (0.7.0): GRUB compte les essais sur la
+# partition EFI et se replie sur le dernier noyau qui a marche.
+need_exec /usr/lib/auxinux/auxinux-bootcount "un noyau qui ne demarre pas bloquerait la machine"
+need_exec /etc/grub.d/09_auxinux_bootcount "GRUB ne compterait pas les demarrages rates"
+need_exec /etc/kernel/postinst.d/zz-auxinux-bootcount "un nouveau noyau ne serait jamais retente apres un repli"
+need_setting /etc/default/grub.d/51-auxinux-panic.cfg 'panic=10' \
+  "un noyau en panique resterait fige au lieu de redemarrer (et d'etre compte)"
+if [[ -L "${ROOTFS}/etc/systemd/system/multi-user.target.wants/auxinux-bootcount.service" ]]; then
+  ok "auxinux-bootcount.service active"
+else
+  fail "auxinux-bootcount.service non active: compteur jamais remis a zero, menu GRUB 30 s a chaque demarrage"
+fi
 
 echo "-- Installateur (Calamares)"
 # La configuration de montage de Calamares est du YAML lu par un module

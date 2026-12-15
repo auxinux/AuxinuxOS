@@ -614,7 +614,9 @@ mount_chroot_api_filesystems
 # auxinux-boot-arm.service et auxinux-boot-sentinel.service forment la
 # protection au demarrage (voir packages/boot-sentinel/README.md): la premiere
 # compte les demarrages, la seconde confirme qu'une session graphique s'est
-# reellement ouverte.
+# reellement ouverte. auxinux-bootcount.service (0.7.0, auxinuxos-release) fait
+# de meme pour GRUB: un noyau qui ne demarre pas du tout est remplace par le
+# dernier qui a marche.
 #
 # systemd-timesyncd: le paquet s'active lui-meme, mais un preset du chroot
 # pourrait l'en empecher -- et sans heure juste, plus aucun HTTPS.
@@ -623,6 +625,7 @@ mount_chroot_api_filesystems
 # demarrage, live compris, et non pas seulement « installe ».
 for unit in zramswap.service systemd-oomd.service fstrim.timer sddm.service \
             auxinux-boot-arm.service auxinux-boot-sentinel.service \
+            auxinux-bootcount.service \
             auxinux-profile.service systemd-timesyncd.service firewalld.service; do
   if ! sudo chroot "${ROOTFS_DIR}" systemctl enable "${unit}" >/dev/null 2>&1; then
     echo "AVERTISSEMENT: activation de ${unit} echouee." >&2

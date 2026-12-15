@@ -17,68 +17,105 @@ is_english() {
   [[ "${lang}" == en || "${lang}" == en_* || "${lang}" == en.* ]]
 }
 
-# APT direct (defaut depuis la 0.7.0): le vrai apt, sans detour. Seul ajout,
-# a un terminal et pour `install`: rappeler que les applications ont une
-# version Flathub (isolee, plus recente que celle de Debian stable). Une
-# ligne, sur stderr, sans rien changer a ce qu'apt fait.
-if [[ -r "${conf}" ]] && grep -Eq '^APT_ENABLED=1$' "${conf}"; then
-  if [[ -t 2 ]]; then
-    for arg in "$@"; do
-      case "${arg}" in
-        -*) ;;
-        install)
-          if is_english; then
-            echo "Tip: for applications, « auxi install NAME » installs the Flathub version (sandboxed, more recent)." >&2
-          else
-            echo "Astuce : pour les applications, « auxi install NOM » installe la version Flathub (isolée, plus récente)." >&2
-          fi
-          break ;;
-        *) break ;;
-      esac
-    done
-  fi
-  exec "${real}" "$@"
-fi
-
-# Les MISES A JOUR passent toujours, meme apt masque: `apt update` et
-# `apt upgrade` sont confies a auxi (exigence d'aporler, 2026-10-09: « en
-# ligne de commande ou dans l'interface, meme si DEB est desactive, les mises
-# a jour doivent fonctionner »). `upgrade`, `full-upgrade` et `dist-upgrade`
-# deviennent `auxi os upgrade`: point de restauration nomme si la version
-# d'AuxiNux OS change, nouveaux noyaux acceptes, rien n'est retire.
-# Avec des noms de paquets (`apt upgrade firefox`), ce n'est plus la mise a
-# jour du systeme: refus habituel ci-dessous.
 auxi_bin="/usr/bin/auxi"
 # Banc d'essai seulement: jamais en root.
-if [[ "${EUID}" -ne 0 && -n "${AUXI_BIN:-}" ]]; then auxi_bin="${AUXI_BIN}"; fi
+if [[ "${EUID}" -ne 0 ]]; then
+  [[ -z "${AUXI_BIN:-}" ]] || auxi_bin="${AUXI_BIN}"
+  [[ -z "${AUXI_APT_CONF:-}" ]] || conf="${AUXI_APT_CONF}"
+  [[ -z "${AUXI_APT_REAL_DIR:-}" ]] || real="${AUXI_APT_REAL_DIR}/${name}"
+fi
+apt_enabled=0
+if [[ -r "${conf}" ]] && grep -Eq '^APT_ENABLED=1$' "${conf}"; then apt_enabled=1; fi
+
+# Une personne a un terminal (et non apt-daily, un script, un service).
+interactive() {
+  if [[ "${EUID}" -ne 0 && -n "${AUXI_WRAPPER_TTY:-}" ]]; then
+    [[ "${AUXI_WRAPPER_TTY}" == 1 ]]; return
+  fi
+  [[ -t 0 && -t 2 ]]
+}
+
 subcmd=""
 extra=0
 yes=0
+simulate=0
+skip=0
 for arg in "$@"; do
+  if [[ "${skip}" -eq 1 ]]; then skip=0; continue; fi
   case "${arg}" in
     -y|--yes|--assume-yes) yes=1 ;;
+    # Simulation, telechargement seul: rien n'est installe, apt les fait lui-meme.
+    -s|--simulate|--just-print|--dry-run|--recon|--no-act|-d|--download-only|--print-uris) simulate=1 ;;
+    # Options suivies d'une valeur (-o Debug::NoLocking=1): la valeur n'est pas
+    # la commande.
+    -o|-c|-t|--option|--config-file|--target-release|-a|--host-architecture) skip=1 ;;
     -*) ;;
     *) if [[ -z "${subcmd}" ]]; then subcmd="${arg}"; else extra=1; fi ;;
   esac
 done
-if [[ "${extra}" -eq 0 && -x "${auxi_bin}" ]]; then
-  global=()
-  [[ "${yes}" -eq 0 ]] || global=(--yes)
+global=()
+[[ "${yes}" -eq 0 ]] || global=(--yes)
+
+# MISES A JOUR: TOUJOURS par auxi, apt direct ou non (exigence d'aporler,
+# 2026-12-15: « apt update/upgrade, je veux que ce soit toujours auxi update »;
+# deja le cas, apt masque, depuis le 2026-10-09). C'est auxi qui pose
+# l'instantane NOMME d'une montee de version, installe les nouveaux noyaux et
+# les nouvelles recommandations de la version, sans jamais rien retirer.
+#   - dans un terminal: `apt update` -> `auxi update` (DEB et Flatpak),
+#     `apt upgrade`, `full-upgrade`, `dist-upgrade` -> `auxi upgrade`
+#     (applications Flatpak, puis le systeme);
+#   - sans terminal (apt-daily, scripts): les seuls paquets DEB, comme avant
+#     (`auxi update --deb`, `auxi os upgrade`).
+# Avec des noms de paquets (`apt upgrade firefox`) ou en simulation, ce n'est
+# pas la mise a jour du systeme: apt direct, ou le refus habituel.
+# Le vrai apt reste joignable pour qui en a besoin:
+# /usr/lib/auxinux/apt-real/apt full-upgrade.
+if [[ "${extra}" -eq 0 && "${simulate}" -eq 0 && -x "${auxi_bin}" ]]; then
   case "${subcmd}" in
     update)
+      if interactive; then
+        echo "AuxiNux OS: ${name} update -> auxi update" >&2
+        exec "${auxi_bin}" "${global[@]}" update
+      fi
       echo "AuxiNux OS: ${name} update -> auxi update --deb" >&2
       exec "${auxi_bin}" "${global[@]}" update --deb ;;
-    # Nettoyage (2026-10-26): confie a auxi au lieu d'etre refuse.
+    upgrade|full-upgrade|dist-upgrade)
+      if interactive; then
+        if is_english; then echo "AuxiNux OS: ${name} ${subcmd} -> auxi upgrade (Flatpak applications, then the system; restore point included)" >&2
+        else echo "AuxiNux OS: ${name} ${subcmd} -> auxi upgrade (applications Flatpak, puis le système; point de restauration compris)" >&2; fi
+        exec "${auxi_bin}" "${global[@]}" upgrade
+      fi
+      if is_english; then echo "AuxiNux OS: ${name} ${subcmd} -> auxi os upgrade (system update, restore point included)" >&2
+      else echo "AuxiNux OS: ${name} ${subcmd} -> auxi os upgrade (mise à jour du système, point de restauration compris)" >&2; fi
+      exec "${auxi_bin}" "${global[@]}" os upgrade ;;
+  esac
+fi
+
+# APT direct (defaut depuis la 0.7.0): le vrai apt pour tout le reste. Seul
+# ajout, a un terminal et pour `install`: rappeler que les applications ont une
+# version Flathub (isolee, plus recente que celle de Debian stable). Une
+# ligne, sur stderr, sans rien changer a ce qu'apt fait.
+if [[ "${apt_enabled}" -eq 1 ]]; then
+  if [[ "${subcmd}" == install ]] && interactive; then
+    if is_english; then
+      echo "Tip: for applications, « auxi install NAME » installs the Flathub version (sandboxed, more recent)." >&2
+    else
+      echo "Astuce : pour les applications, « auxi install NOM » installe la version Flathub (isolée, plus récente)." >&2
+    fi
+  fi
+  exec "${real}" "$@"
+fi
+
+# apt masque (`auxi set apt=false`): le nettoyage est confie a auxi
+# (2026-10-26), le reste est refuse avec les commandes a utiliser.
+if [[ "${extra}" -eq 0 && -x "${auxi_bin}" ]]; then
+  case "${subcmd}" in
     autoremove|autopurge)
       exec "${auxi_bin}" "${global[@]}" autoremove --deb ;;
     autoclean|auto-clean)
       exec "${auxi_bin}" "${global[@]}" autoclean ;;
     clean)
       exec "${auxi_bin}" "${global[@]}" clean ;;
-    upgrade|full-upgrade|dist-upgrade)
-      if is_english; then echo "AuxiNux OS: ${name} ${subcmd} -> auxi os upgrade (system update, restore point included)" >&2
-      else echo "AuxiNux OS: ${name} ${subcmd} -> auxi os upgrade (mise à jour du système, point de restauration compris)" >&2; fi
-      exec "${auxi_bin}" "${global[@]}" os upgrade ;;
   esac
 fi
 

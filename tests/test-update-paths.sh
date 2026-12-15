@@ -109,29 +109,47 @@ check "mise a jour d'un paquet DEB: helper « package »" "$(grep -c 'UPDATE_HEL
 check "les helpers sont empaquetes" \
   "$(grep -c 'usr/libexec/auxinux/auxinux-\(refresh\|update\)-helper"$' "${ROOT}/packages/build-debs.sh")" "2"
 
-echo "== 4. apt masque: les mises a jour passent par auxi =="
-mkdir -p "${WORK}/bin"
+echo "== 4. apt update/upgrade: TOUJOURS par auxi (apt masque OU direct) =="
+mkdir -p "${WORK}/bin" "${WORK}/apt-real"
 ln -s "${ROOT}/packages/auxi-cli/apt-wrapper" "${WORK}/bin/apt"
 ln -s "${ROOT}/packages/auxi-cli/apt-wrapper" "${WORK}/bin/apt-get"
-export AUXI_BIN="${WORK}/stubs/auxi"
-if [[ -r /etc/auxinux/apt.conf ]] && grep -Eq '^APT_ENABLED=1$' /etc/auxinux/apt.conf; then
-  echo "  (apt actif sur cette machine: partie 4 sautee)"
-else
-  check "apt update" "$(run "${WORK}/bin/apt" update)" "0"
+for n in apt apt-get; do
+  printf '#!/usr/bin/env bash\necho "real-%s $*" >>"%s"\n' "${n}" "${CALLS}" >"${WORK}/apt-real/${n}"
+  chmod +x "${WORK}/apt-real/${n}"
+done
+export AUXI_BIN="${WORK}/stubs/auxi" AUXI_APT_REAL_DIR="${WORK}/apt-real"
+export AUXI_APT_CONF="${WORK}/apt.conf"
+for mode in 0 1; do
+  echo "APT_ENABLED=${mode}" >"${AUXI_APT_CONF}"
+  echo " -- APT_ENABLED=${mode}"
+  export AUXI_WRAPPER_TTY=0
+  check "apt update (sans terminal)" "$(run "${WORK}/bin/apt" update)" "0"
   check "  -> auxi update --deb" "$(last)" "auxi update --deb"
-  run "${WORK}/bin/apt" upgrade >/dev/null; check "apt upgrade -> auxi os upgrade" "$(last)" "auxi os upgrade"
+  run "${WORK}/bin/apt" upgrade >/dev/null; check "apt upgrade (sans terminal) -> auxi os upgrade" "$(last)" "auxi os upgrade"
   run "${WORK}/bin/apt-get" -y upgrade >/dev/null; check "apt-get -y upgrade -> --yes" "$(last)" "auxi --yes os upgrade"
   run "${WORK}/bin/apt" full-upgrade >/dev/null; check "apt full-upgrade -> auxi os upgrade (ne retire rien)" "$(last)" "auxi os upgrade"
-  check "apt upgrade firefox: refuse" "$(run "${WORK}/bin/apt" upgrade firefox)" "1"
-  check "  rien n'est lance" "$(last)" ""
-  # Nettoyage (2026-10-26): confie a auxi, plus refuse.
-  run "${WORK}/bin/apt" autoremove >/dev/null; check "apt autoremove -> auxi autoremove --deb" "$(last)" "auxi autoremove --deb"
-  run "${WORK}/bin/apt-get" -y autoremove >/dev/null; check "apt-get -y autoremove -> --yes" "$(last)" "auxi --yes autoremove --deb"
-  run "${WORK}/bin/apt" autoclean >/dev/null; check "apt autoclean -> auxi autoclean" "$(last)" "auxi autoclean"
-  run "${WORK}/bin/apt-get" clean >/dev/null; check "apt-get clean -> auxi clean" "$(last)" "auxi clean"
-  check "apt install vlc: toujours refuse" "$(run "${WORK}/bin/apt" install vlc)" "1"
-  check "  rien n'est lance" "$(last)" ""
-fi
+  run "${WORK}/bin/apt-get" -o Debug::NoLocking=1 dist-upgrade >/dev/null; check "-o VALEUR n'est pas la commande" "$(last)" "auxi os upgrade"
+  export AUXI_WRAPPER_TTY=1
+  run "${WORK}/bin/apt" update >/dev/null; check "apt update (terminal) -> auxi update" "$(last)" "auxi update"
+  run "${WORK}/bin/apt" -y full-upgrade >/dev/null; check "apt -y full-upgrade (terminal) -> auxi --yes upgrade" "$(last)" "auxi --yes upgrade"
+  if [[ "${mode}" == 1 ]]; then
+    run "${WORK}/bin/apt-get" -s upgrade >/dev/null; check "simulation: le vrai apt" "$(last)" "real-apt-get -s upgrade"
+    run "${WORK}/bin/apt" upgrade firefox >/dev/null; check "apt upgrade firefox: le vrai apt" "$(last)" "real-apt upgrade firefox"
+    check "apt install vlc: le vrai apt" "$(run "${WORK}/bin/apt" install vlc)/$(last)" "0/real-apt install vlc"
+    run "${WORK}/bin/apt" autoremove >/dev/null; check "apt autoremove: le vrai apt" "$(last)" "real-apt autoremove"
+  else
+    check "apt upgrade firefox: refuse" "$(run "${WORK}/bin/apt" upgrade firefox)" "1"
+    check "  rien n'est lance" "$(last)" ""
+    # Nettoyage (2026-10-26): confie a auxi, plus refuse.
+    run "${WORK}/bin/apt" autoremove >/dev/null; check "apt autoremove -> auxi autoremove --deb" "$(last)" "auxi autoremove --deb"
+    run "${WORK}/bin/apt-get" -y autoremove >/dev/null; check "apt-get -y autoremove -> --yes" "$(last)" "auxi --yes autoremove --deb"
+    run "${WORK}/bin/apt" autoclean >/dev/null; check "apt autoclean -> auxi autoclean" "$(last)" "auxi autoclean"
+    run "${WORK}/bin/apt-get" clean >/dev/null; check "apt-get clean -> auxi clean" "$(last)" "auxi clean"
+    check "apt install vlc: toujours refuse" "$(run "${WORK}/bin/apt" install vlc)" "1"
+    check "  rien n'est lance" "$(last)" ""
+  fi
+done
+unset AUXI_APT_REAL_DIR AUXI_APT_CONF AUXI_WRAPPER_TTY
 unset AUXI_BIN
 
 echo "== 5. auxi: relais par sudo dans un terminal =="

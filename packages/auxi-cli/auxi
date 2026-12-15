@@ -1429,6 +1429,23 @@ integ_analyse() {
     integ_add ok depots "${title}" \
       "$(msg 'seulement Debian, AuxiNux et Brave' 'only Debian, AuxiNux and Brave')"
   fi
+
+  # 8. Repli de GRUB (0.7.0): un noyau qui ne demarrait pas a ete remplace par
+  # le dernier qui a marche. Signale, jamais « repare »: retenter un noyau
+  # est un choix (auxi kernel activate).
+  if [[ -r "${BOOTCOUNT_STATUS}" ]] && grep -qx 'fallback=1' "${BOOTCOUNT_STATUS}"; then
+    local failed running
+    failed="$(sed -n 's/^failed=//p' "${BOOTCOUNT_STATUS}" | head -n1)"
+    running="$(sed -n 's/^running=//p' "${BOOTCOUNT_STATUS}" | head -n1)"
+    integ_add attention demarrage "$(msg 'Démarrage du noyau' 'Kernel boot')" \
+      "$(msg "le noyau ${failed:-le plus récent} n'a pas démarré (3 essais); AuxiNux OS démarre sur ${running}" \
+             "kernel ${failed:-the newest one} did not boot (3 attempts); AuxiNux OS boots ${running}")" \
+      "$(msg 'Un prochain noyau sera essayé de lui-même. Pour réessayer celui-ci: sudo auxi kernel activate latest' \
+             'The next kernel will be tried automatically. To retry this one: sudo auxi kernel activate latest')"
+  elif [[ -r "${BOOTCOUNT_STATUS}" ]] && grep -qx 'fallback=0' "${BOOTCOUNT_STATUS}"; then
+    integ_add ok demarrage "$(msg 'Démarrage du noyau' 'Kernel boot')" \
+      "$(msg 'le noyau par défaut démarre' 'the default kernel boots')"
+  fi
 }
 
 # Quelque chose a reparer (la session ne se repare pas: il faut la rouvrir).
@@ -1717,6 +1734,11 @@ GRUBENV="${AUXI_GRUBENV:-/boot/grub/grubenv}"
 GRUB_DEFAULT_D="${AUXI_GRUB_DEFAULT_D:-/etc/default/grub.d}"
 SOURCES_D="${AUXI_SOURCES_D:-/etc/apt/sources.list.d}"
 KERNEL_PIN_FILE="50-auxinux-noyau.cfg"
+# Repli de GRUB (0.7.0): voir /usr/lib/auxinux/auxinux-bootcount.
+# Un programme a lancer: le remplacer n'est permis qu'aux tests, hors root.
+BOOTCOUNT="/usr/lib/auxinux/auxinux-bootcount"
+[[ "${EUID}" -eq 0 || -z "${AUXI_BOOTCOUNT:-}" ]] || BOOTCOUNT="${AUXI_BOOTCOUNT}"
+BOOTCOUNT_STATUS="${AUXI_BOOTCOUNT_STATUS:-/run/auxinux/bootcount}"
 KERNEL_DEV_SOURCE="auxinuxos-kernel-dev.sources"
 
 # Architecture native (dpkg), lue une fois. AUXI_TEST_ARCH la force pour les
@@ -2019,11 +2041,19 @@ kernel_unpin() {
   grub-editenv "${GRUBENV}" unset saved_entry 2>/dev/null || true
 }
 
+# Choisir un noyau, c'est aussi demander a GRUB de le retenter s'il s'etait
+# replie sur un ancien (noyau qui ne demarrait pas).
+kernel_clear_fallback() {
+  [[ -x "${BOOTCOUNT}" ]] || return 0
+  "${BOOTCOUNT}" clear >/dev/null 2>&1 || true
+}
+
 run_kernel_activate() {
   local v="${1:-}"
   if [[ "${v}" == "latest" ]]; then
     require_root_for_deb kernel activate latest
     kernel_unpin
+    kernel_clear_fallback
     say "Le noyau le plus récent sera utilisé au prochain démarrage." \
         "The newest kernel will be used on next boot."
     return 0
@@ -2035,6 +2065,7 @@ run_kernel_activate() {
     exit 1
   fi
   kernel_set_default "${v}"
+  kernel_clear_fallback
   say "Le noyau ${v} sera utilisé au prochain démarrage." \
       "Kernel ${v} will be used on next boot."
 }

@@ -21,6 +21,14 @@ case "$1" in
        [ -f /usr/share/plymouth/themes/auxinux/auxinux.plymouth ]; then
       plymouth-set-default-theme auxinux >/dev/null 2>&1 || true
     fi
+    # Repli de GRUB si un noyau ne demarre pas (0.7.0, auxinux-bootcount): le
+    # service qui confirme un demarrage reussi. Active a la premiere
+    # installation et au passage a la 0.7.0 seulement: ensuite, le desactiver
+    # est respecte. L'update-grub qui suit pose le code GRUB et cree le
+    # compteur sur la partition EFI.
+    if [ -z "${2:-}" ] || dpkg --compare-versions "$2" lt 0.7.0~; then
+      systemctl enable auxinux-bootcount.service >/dev/null 2>&1 || true
+    fi
     # `quiet splash` vient de /etc/default/grub.d/50-auxinux-splash.cfg: le
     # menu de GRUB doit etre regenere pour le prendre. Pas dans le chroot de
     # construction de l'image (aucun /boot/grub: l'installateur le fait).

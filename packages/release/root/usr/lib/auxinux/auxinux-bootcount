@@ -1,0 +1,219 @@
+#!/bin/sh
+# auxinux-bootcount — repli de GRUB quand un noyau ne demarre PAS DU TOUT
+# (AuxiNux OS 0.7.0, decision d'aporler du 2026-12-15).
+#
+# LE TROU QUE CA BOUCHE: auxinux-boot-sentinel protege un systeme qui demarre
+# mais n'arrive pas au bureau. Un noyau ou un initramfs qui plante avant que
+# le systeme ne monte ses disques, lui, ne laisse tourner aucun service: rien
+# ne compte rien. Seul GRUB voit chaque tentative.
+#
+# MECANISME
+#   GRUB    (/etc/grub.d/09_auxinux_bootcount) a chaque demarrage: auxi_tries+1
+#           dans un petit fichier d'environnement sur la partition EFI. GRUB
+#           ne sait PAS ecrire sur btrfs (son grubenv habituel est en lecture
+#           seule pour lui); la partition EFI est en FAT, qu'il sait ecrire.
+#           A 3 tentatives sans succes: il demarre le dernier noyau qui a
+#           marche (auxi_good_entry) et le retient (auxi_fallback=1). A 5,
+#           le menu s'affiche 30 s (instantanes compris).
+#   Linux   (auxinux-bootcount.service, apres le montage des disques: le noyau
+#           et l'initramfs ont fait leur travail) `good`: tentatives a 0, et
+#           le noyau en cours devient le dernier qui a marche.
+#   Paquet  un nouveau noyau installe (/etc/kernel/postinst.d) ou
+#           `auxi kernel activate` effacent le repli: on retente.
+#   panic=10 (/etc/default/grub.d/51-auxinux-panic.cfg): un noyau en panique,
+#           ou un initramfs qui ne trouve pas la racine, redemarre au lieu de
+#           rester fige: sans cela, la machine attendrait qu'on l'eteigne.
+#
+# UEFI seulement: sans partition EFI montee sur /boot/efi, rien n'est fait
+# (et GRUB ne recoit aucune ligne).
+#
+# Commandes:
+#   init           cree le fichier sur la partition EFI s'il manque (appele
+#                  par le script de GRUB a chaque update-grub)
+#   good           le demarrage a abouti (service)
+#   clear          efface le repli (nouveau noyau, auxi kernel activate)
+#   status         etat lisible, sans droits: lit /run/auxinux/bootcount
+#   grub-snippet   le code GRUB (appele par /etc/grub.d/09_auxinux_bootcount)
+set -u
+
+# Chemins reglables UNIQUEMENT pour les tests (tests/test-bootcount.sh), et
+# jamais en root.
+ESP="/boot/efi"
+GRUB_CFG="/boot/grub/grub.cfg"
+CMDLINE="/proc/cmdline"
+RUN_DIR="/run/auxinux"
+KERNEL="$(uname -r 2>/dev/null || true)"
+if [ "$(id -u)" -ne 0 ]; then
+  ESP="${AUXINUX_ESP:-${ESP}}"
+  GRUB_CFG="${AUXINUX_GRUB_CFG:-${GRUB_CFG}}"
+  CMDLINE="${AUXINUX_CMDLINE:-${CMDLINE}}"
+  RUN_DIR="${AUXINUX_RUN_DIR:-${RUN_DIR}}"
+  KERNEL="${AUXINUX_KERNEL:-${KERNEL}}"
+fi
+ENV_REL="EFI/auxinux/bootcount.env"
+ENV_FILE="${ESP}/${ENV_REL}"
+STATUS_FILE="${RUN_DIR}/bootcount"
+
+log() { echo "auxinux-bootcount: $*" >&2; }
+
+# Partition EFI montee (UEFI). Les tests simulent un dossier: ils posent
+# AUXINUX_ESP, et la verification de montage ne s'applique qu'au vrai chemin.
+esp_ready() {
+  [ -d "${ESP}" ] || return 1
+  if [ "${ESP}" = /boot/efi ]; then
+    [ "$(findmnt -no FSTYPE /boot/efi 2>/dev/null)" = vfat ] || return 1
+  fi
+  return 0
+}
+
+editenv() { grub-editenv "${ENV_FILE}" "$@"; }
+
+envval() {
+  grub-editenv "${ENV_FILE}" list 2>/dev/null | sed -n "s/^$1=//p" | head -n1
+}
+
+cmd_init() {
+  esp_ready || return 1
+  [ -s "${ENV_FILE}" ] && return 0
+  mkdir -p "$(dirname "${ENV_FILE}")" || return 1
+  editenv create || return 1
+  editenv set auxi_tries=0
+}
+
+# Medium live et instantane demarre depuis GRUB: ce n'est pas le systeme
+# installe qui demarre, ne rien conclure.
+not_the_system() {
+  grep -qw 'boot=live' "${CMDLINE}" 2>/dev/null && return 0
+  grep -qw 'auxinux.snapshot=1' "${CMDLINE}" 2>/dev/null && return 0
+  [ -d /run/live/medium ] && [ "$(id -u)" -eq 0 ] && return 0
+  return 1
+}
+
+# Identifiant GRUB complet (« sous-menu>entree ») du noyau $1, comme
+# `auxi kernel activate` l'ecrit dans grubenv.
+grub_id() {
+  [ -r "${GRUB_CFG}" ] || return 1
+  sub="$(grep -oE "'gnulinux-advanced-[^']+'" "${GRUB_CFG}" | head -n1 | tr -d "'")"
+  ent="$(grep -oE "'gnulinux-[^']+-advanced-[^']+'" "${GRUB_CFG}" | tr -d "'" \
+         | grep -F "gnulinux-$1-advanced-" | head -n1)"
+  [ -n "${sub}" ] && [ -n "${ent}" ] || return 1
+  printf '%s>%s' "${sub}" "${ent}"
+}
+
+# Version de noyau d'un identifiant GRUB; « 0 » ou vide: la premiere entree,
+# c'est-a-dire le noyau le plus recent du menu.
+id_kernel() {
+  case "$1" in
+    *gnulinux-*-advanced-*)
+      printf '%s' "$1" | sed -n 's/^.*gnulinux-\(.*\)-advanced-.*$/\1/p' ;;
+    ''|0)
+      [ -r "${GRUB_CFG}" ] && grep -m1 -oE 'vmlinuz-[^[:space:]]+' "${GRUB_CFG}" | sed 's/^vmlinuz-//' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+write_status() {
+  mkdir -p "${RUN_DIR}" 2>/dev/null || return 0
+  {
+    echo "fallback=${1}"
+    echo "running=${KERNEL}"
+    echo "failed=${2}"
+  } >"${STATUS_FILE}.tmp" 2>/dev/null && mv -f "${STATUS_FILE}.tmp" "${STATUS_FILE}"
+  chmod 0644 "${STATUS_FILE}" 2>/dev/null || true
+}
+
+cmd_good() {
+  if not_the_system; then log "medium live ou instantane: rien a conclure"; return 0; fi
+  if ! esp_ready; then log "pas de partition EFI sur ${ESP}: inactif"; return 0; fi
+  cmd_init || { log "fichier ${ENV_FILE} non cree"; return 0; }
+  fallback="$(envval auxi_fallback)"
+  failed=""
+  [ "${fallback}" = 1 ] && failed="$(id_kernel "$(envval auxi_failed)")"
+  editenv set auxi_tries=0 || log "compteur non remis a zero"
+  if id="$(grub_id "${KERNEL}")"; then
+    editenv set "auxi_good_entry=${id}"
+  else
+    log "entree GRUB du noyau ${KERNEL} introuvable: dernier bon noyau inchange"
+  fi
+  # Repli actif ET demarre sur le noyau qui avait echoue (choisi a la main
+  # dans le menu): il marche finalement, le repli n'a plus lieu d'etre.
+  if [ "${fallback}" = 1 ] && [ -n "${failed}" ] && [ "${failed}" = "${KERNEL}" ]; then
+    editenv unset auxi_fallback auxi_failed
+    fallback=""
+    failed=""
+  fi
+  if [ "${fallback}" = 1 ]; then
+    log "repli actif: le noyau ${failed:-le plus recent} n'a pas demarre, ${KERNEL} utilise"
+    write_status 1 "${failed}"
+  else
+    write_status 0 ""
+  fi
+  return 0
+}
+
+cmd_clear() {
+  esp_ready || return 0
+  [ -s "${ENV_FILE}" ] || return 0
+  editenv unset auxi_fallback auxi_failed 2>/dev/null || true
+  editenv set auxi_tries=0 2>/dev/null || true
+  [ -e "${STATUS_FILE}" ] && write_status 0 ""
+  return 0
+}
+
+cmd_status() {
+  if [ -r "${STATUS_FILE}" ]; then cat "${STATUS_FILE}"; else echo "fallback=unknown"; fi
+}
+
+# Code GRUB, sur la sortie standard. Rien sans partition EFI.
+cmd_grub_snippet() {
+  esp_ready || return 0
+  uuid="$(findmnt -no UUID "${ESP}" 2>/dev/null || true)"
+  [ "$(id -u)" -ne 0 ] && [ -n "${AUXINUX_ESP_UUID:-}" ] && uuid="${AUXINUX_ESP_UUID}"
+  [ -n "${uuid}" ] || return 0
+  cmd_init || return 0
+  cat <<EOF
+### AuxiNux OS: repli si un noyau ne demarre pas (auxinux-bootcount)
+if search --no-floppy --fs-uuid --set=auxi_esp ${uuid}; then
+  set auxi_env="(\${auxi_esp})/${ENV_REL}"
+  if [ -s "\${auxi_env}" ]; then
+    load_env --skip-sig --file "\${auxi_env}" auxi_tries auxi_good_entry auxi_fallback auxi_failed
+    if [ -z "\${auxi_tries}" ]; then set auxi_tries=0; fi
+    if [ "\${auxi_tries}" = 0 ]; then set auxi_tries=1
+    elif [ "\${auxi_tries}" = 1 ]; then set auxi_tries=2
+    elif [ "\${auxi_tries}" = 2 ]; then set auxi_tries=3
+    elif [ "\${auxi_tries}" = 3 ]; then set auxi_tries=4
+    elif [ "\${auxi_tries}" = 4 ]; then set auxi_tries=5
+    else set auxi_tries=9
+    fi
+    save_env --file "\${auxi_env}" auxi_tries
+    if [ "\${boot_once}" != true ]; then
+      if [ -n "\${auxi_good_entry}" ]; then
+        if [ "\${auxi_fallback}" != 1 ]; then
+          if [ "\${auxi_tries}" -ge 3 ]; then
+            set auxi_fallback=1
+            set auxi_failed="\${default}"
+            save_env --file "\${auxi_env}" auxi_fallback auxi_failed
+          fi
+        fi
+        if [ "\${auxi_fallback}" = 1 ]; then
+          set default="\${auxi_good_entry}"
+        fi
+      fi
+    fi
+    if [ "\${auxi_tries}" -ge 5 ]; then
+      set timeout_style=menu
+      set timeout=30
+    fi
+  fi
+fi
+EOF
+}
+
+case "${1:-}" in
+  init)         cmd_init ;;
+  good)         cmd_good ;;
+  clear)        cmd_clear ;;
+  status)       cmd_status ;;
+  grub-snippet) cmd_grub_snippet ;;
+  *) echo "usage: auxinux-bootcount init|good|clear|status|grub-snippet" >&2; exit 64 ;;
+esac

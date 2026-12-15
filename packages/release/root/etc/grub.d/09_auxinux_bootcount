@@ -1,0 +1,8 @@
+#!/bin/sh
+# AuxiNux OS 0.7.0: repli de GRUB si un noyau ne demarre pas du tout. Place
+# apres 00_header (qui choisit l'entree par defaut) et avant les entrees: voir
+# /usr/lib/auxinux/auxinux-bootcount. N'ecrit rien sans partition EFI (BIOS).
+set -e
+helper=/usr/lib/auxinux/auxinux-bootcount
+[ -x "${helper}" ] || exit 0
+"${helper}" grub-snippet || true

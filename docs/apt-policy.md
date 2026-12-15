@@ -50,14 +50,22 @@ auxi install org.mozilla.firefox
 sudo auxi install --deb nom-du-paquet   # seulement si deb=true (voir plus bas)
 ```
 
-Les **mises à jour** passent toujours, même `apt` masqué et même si DEB est
-désactivé :
+Les **mises à jour** passent **toujours par `auxi`**, `apt` direct ou masqué
+(exigence d'aporler, 2026-12-15) et même si DEB est désactivé :
 
-- `apt update` devient `auxi update --deb` ; `apt upgrade`, `apt full-upgrade`
-  et `apt dist-upgrade` deviennent `auxi os upgrade` (point de restauration si
-  la version d'AuxiNux OS change, nouveaux noyaux acceptés, rien n'est
-  retiré). Avec des noms de paquets (`apt upgrade firefox`), le refus habituel
-  s'applique.
+- dans un terminal, `apt update` devient `auxi update` (listes DEB et
+  Flatpak) ; `apt upgrade`, `apt full-upgrade` et `apt dist-upgrade`
+  deviennent `auxi upgrade` (applications Flatpak, puis le système) ;
+- sans terminal (apt-daily, scripts), seulement la partie DEB, comme avant :
+  `auxi update --deb` et `auxi os upgrade`.
+
+  Dans les deux cas : point de restauration nommé si la version d'AuxiNux OS
+  change, nouveaux noyaux et nouvelles recommandations de la version
+  acceptés, rien n'est retiré. Avec des noms de paquets
+  (`apt upgrade firefox`) ou en simulation (`-s`, `-d`), ce n'est pas la mise
+  à jour du système : apt direct s'en charge (refus habituel si apt est
+  masqué). Le vrai apt reste joignable :
+  `/usr/lib/auxinux/apt-real/apt full-upgrade`.
 - Dans un terminal, une commande `auxi` qui exige root (`auxi update`,
   `auxi upgrade`, `auxi os upgrade`…) se relance d'elle-même par `sudo` au
   lieu d'échouer. Sans terminal, elle s'arrête avec un message.
