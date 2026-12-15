@@ -147,6 +147,9 @@ else
   fail "auxinux-bootcount.service non active: compteur jamais remis a zero, menu GRUB 30 s a chaque demarrage"
 fi
 
+refuse_file /etc/dpkg/dpkg.cfg.d/zz-auxinux-build-unsafe-io \
+  "dpkg sans fsync (reglage de construction) livre: une coupure de courant pendant une mise a jour corromprait le systeme"
+
 echo "-- Installateur (Calamares)"
 # La configuration de montage de Calamares est du YAML lu par un module
 # Python. Deux erreurs y sont MUETTES a la construction et ne se voient qu'a

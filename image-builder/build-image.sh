@@ -255,12 +255,23 @@ else
   sudo mmdebstrap \
     --architectures="${ARCH}" \
     --variant=apt \
+    --dpkgopt=force-unsafe-io \
     --components=main,contrib,non-free,non-free-firmware \
     --include="${BASE_PACKAGES}" \
     trixie \
     "${ROOTFS_DIR}" \
     https://dep.auxinux.ca/DEBIAN
 fi
+
+# dpkg sans fsync le temps de la construction (2026-12-15): un rootfs de
+# construction se refait au besoin, et sur un disque lent chaque fichier
+# synchronise coute cher (homedev: 340 Ko/s, des heures pour un rootfs).
+# C'est le reglage de Calamares (dpkg-unsafe-io) et de live-build. RETIRE
+# avant check-rootfs, qui le refuse: le systeme installe doit garder des
+# ecritures sures.
+DPKG_UNSAFE_IO="/etc/dpkg/dpkg.cfg.d/zz-auxinux-build-unsafe-io"
+sudo install -d -m 0755 "${ROOTFS_DIR}/etc/dpkg/dpkg.cfg.d"
+echo force-unsafe-io | sudo tee "${ROOTFS_DIR}${DPKG_UNSAFE_IO}" >/dev/null
 
 if [[ -x "${ROOTFS_DIR}/usr/bin/auxi" ]]; then
   echo "==> Temporarily enabling direct APT for build reuse"
@@ -641,6 +652,9 @@ cleanup_chroot_api_filesystems
 # renvoi vers auxi.
 sudo install -d -m 0755 "${ROOTFS_DIR}/etc/auxinux"
 printf 'APT_ENABLED=1\n' | sudo tee "${ROOTFS_DIR}/etc/auxinux/apt.conf" >/dev/null
+
+sudo rm -f "${ROOTFS_DIR}${DPKG_UNSAFE_IO}"
+sudo sync -f "${ROOTFS_DIR}/etc"
 
 # Verification AVANT la compression: chaque fonction annoncee a l'utilisateur
 # doit etre reellement presente dans l'image. C'est le controle le moins cher
