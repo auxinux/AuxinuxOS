@@ -38,6 +38,19 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.17" date="2026-12-15">
+      <description>
+        <p>
+          AuxiNux OS 0.7.0: the Applications page always offers Flatpak or DEB
+          (Flatpak first); a new Permissions view shows what each Flatpak
+          application may do (network, files, devices, sound) and lets you
+          change it for your account. Restore points can be deleted, and the
+          free disk space is shown. The welcome assistant ticks Brave Origin
+          and installs LibreOffice; apt works directly, with the kernel, the
+          desktop and the Center protected from removal.
+        </p>
+      </description>
+    </release>
     <release version="0.2.16" date="2026-11-15">
       <description>
         <p>
