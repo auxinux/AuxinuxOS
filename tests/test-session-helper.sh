@@ -80,7 +80,7 @@ inst="$(sed -n 2p "${WORK}/apt.log")"
 check "sans les recommandations (pas de Discover)" "$(grep -c -- '--no-install-recommends' <<<"${inst}")" "1"
 check "tire plasma-desktop et kwin-wayland" "$(grep -c 'plasma-desktop.*kwin-wayland' <<<"${inst}")" "1"
 check "garde le theme de connexion AuxiNux" "$(grep -c 'sddm-theme' <<<"${inst}")" "0"
-check "pas d'Okular (AuxiPDF)" "$(grep -c 'okular' <<<"${inst}")" "0"
+check "pas d'Okular dans la liste (deja dans le socle)" "$(grep -c 'okular' <<<"${inst}")" "0"
 "${H}" plasma >/dev/null 2>&1
 : >"${WORK}/apt.log"
 check "retrait accepte" "$(run "${H}" remove-plasma)" "0"

@@ -260,9 +260,9 @@ if [[ -n "${AUXINUX_RELEASE:-}" ]]; then
   if [[ "${got}" == "${AUXINUX_RELEASE}" ]]; then ok "edition ${got}"
   else fail "auxinuxos-release ${got:-absent} au lieu de l'edition ${AUXINUX_RELEASE} construite"; fi
 fi
-# Applications AuxiNux: publiees pour amd64 ET arm64 depuis le 2026-10-26,
-# sauf AuxiMail (amd64 seulement: marqueur [amd64] d'applications-auxinux.txt).
-need_package auxioffice "pas d'AuxiOffice: aucune suite bureautique"
+# Applications AuxiNux: publiees pour amd64 ET arm64 depuis le 2026-10-26.
+# AuxiOffice, AuxiCorrect et AuxiMail sont sortis de l'image en 0.7.0
+# (hors-socle.txt les refuse): LibreOffice vient de Flathub (assistant).
 need_package auxitext "pas d'AuxiText, donc pas d'editeur de texte (AuxiText remplace Kate)"
 need_package auxipak "pas d'AuxiPak (demande d'aporler pour la 0.3.0)"
 need_exec /usr/bin/auxipak "commande auxipak absente"
@@ -296,20 +296,12 @@ need_file /usr/share/applications/ca.auxinux.AuxiText.desktop \
   "les fichiers texte seraient associes (mimeapps.list) a un lanceur absent"
 need_setting /etc/xdg/mimeapps.list '^text/plain=ca\.auxinux\.AuxiText\.desktop$' \
   "les fichiers texte ne s'ouvriraient pas avec AuxiText"
-# Applications AuxiNux (2026-10-23): chacune remplace son equivalent.
-need_package auxicorrect "pas d'AuxiCorrect: ni correcteur ni dictionnaire pour AuxiOffice et AuxiMail"
-need_exec /usr/lib/auxicorrect/auxicorrect-cli "AuxiOffice et AuxiMail appellent auxicorrect-cli: correction impossible"
-need_file /usr/share/applications/ca.auxinux.pdf.desktop "les PDF seraient associes (mimeapps.list) a un lanceur absent"
-need_setting /etc/xdg/mimeapps.list '^application/pdf=ca\.auxinux\.pdf\.desktop$' \
-  "les PDF ne s'ouvriraient pas avec AuxiPDF"
-# AuxiMail: amd64 seulement pour l'instant.
-if [[ "${ARCH}" == "amd64" ]]; then
-  need_package auxi-mail "pas d'AuxiMail: aucun logiciel de courrier"
-  need_file /usr/share/applications/AuxiMail.desktop "les liens mailto: seraient associes a un lanceur absent"
-  need_setting /etc/xdg/mimeapps.list '^x-scheme-handler/mailto=AuxiMail\.desktop$' \
-    "un lien « courriel » ouvrirait autre chose qu'AuxiMail"
-fi
-need_file /etc/apt/sources.list.d/auxinux-apps.sources "AuxiOffice, AuxiText et AuxiPak ne recevraient aucune mise a jour"
+# Lecteur PDF: Okular depuis la 0.7.0 (AuxiPDF partait avec AuxiOffice).
+need_package okular "pas d'Okular: aucun lecteur PDF"
+need_file /usr/share/applications/org.kde.okular.desktop "les PDF seraient associes (mimeapps.list) a un lanceur absent"
+need_setting /etc/xdg/mimeapps.list '^application/pdf=org\.kde\.okular\.desktop;' \
+  "les PDF ne s'ouvriraient pas avec Okular"
+need_file /etc/apt/sources.list.d/auxinux-apps.sources "AuxiText, AuxiPak et AuxiNux Shell ne recevraient aucune mise a jour"
 need_file /etc/apt/sources.list.d/auxinuxos-kernel-dev.sources.disabled \
   "le depot des noyaux en essai ne serait pas propose dans le centre de controle"
 need_file /usr/share/applications/ca.auxinux.Center.desktop "le centre de controle n'apparaitrait dans aucun menu"
@@ -666,17 +658,23 @@ done < <("${PACKAGE_NAMES}" "${ARCH}" "${HORS_SOCLE_LIST}")
 while read -r pkg; do
   refuse_package "${pkg}" "retire du socle (retire-du-socle.txt): Plasma s'installe depuis le centre, l'application AuxiNux remplace son equivalent"
 done < <("${PACKAGE_NAMES}" "${ARCH}" "$(dirname "${HORS_SOCLE_LIST}")/retire-du-socle.txt")
-# Plus aucun depot Brave (2026-10-29): Brave vient de Flathub. Actif, ce depot
-# ferait contacter Brave a chaque `apt update`; desactive, c'est un reliquat.
+# Depot Brave: JAMAIS dans l'image. L'assistant l'ecrit quand Brave Origin est
+# choisi (0.7.0, coche d'avance); actif d'office, il ferait contacter Brave a
+# chaque `apt update` chez qui ne l'a pas choisi.
 refuse_file /etc/apt/sources.list.d/brave-browser-release.sources \
-  "depot Brave: Brave s'installe depuis Flathub (com.brave.Browser)"
+  "depot Brave actif dans l'image: l'assistant l'ecrit seulement si Brave Origin est choisi"
 refuse_file /etc/apt/sources.list.d/brave-browser-release.sources.disabled \
-  "depot Brave (desactive): Brave s'installe depuis Flathub (com.brave.Browser)"
+  "reliquat du depot Brave d'avant la 0.5.1"
+# Sa cle, elle, est livree par auxinuxos-release sous un nom a nous (celle de
+# brave-keyring partirait avec Brave Origin, depot encore actif).
+need_file /usr/share/keyrings/auxinux-brave-archive-keyring.gpg \
+  "choisir Brave Origin dans l'assistant echouerait (cle du depot Brave absente)"
 refuse_file /usr/share/keyrings/brave-browser-archive-keyring.gpg \
-  "cle du depot Brave: Brave s'installe depuis Flathub (com.brave.Browser)"
-# La politique de confidentialite geree reste: le Flatpak la lit sur l'hote.
+  "cle de brave-keyring dans l'image: Brave Origin n'y est pas installe"
+# La politique de confidentialite geree: lue par Brave Origin (DEB) comme par
+# Brave (Flatpak, sur l'hote).
 need_file /etc/brave/policies/managed/auxinux-privacy.json \
-  "Brave (Flatpak) demarrerait sans la politique qui coupe sa telemetrie"
+  "Brave Origin demarrerait sans la politique qui coupe sa telemetrie"
 need_exec /usr/libexec/auxinux/auxinux-assistant-apply \
   "l'assistant de premier demarrage ne pourrait rien installer"
 need_file /etc/xdg/autostart/auxinux-assistant.desktop \

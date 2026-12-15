@@ -2,7 +2,7 @@
 application/x-ms-dos-executable=auxinux-windows-wizard.desktop
 application/x-msi=auxinux-windows-wizard.desktop
 application/x-ms-shortcut=auxinux-windows-wizard.desktop
-# Editeur de texte brut: AuxiText (paquet auxitext, AuxiOffice), et non Kate
+# Editeur de texte brut: AuxiText (paquet auxitext), et non Kate
 # (decision d'aporler, 2026-10-22: « l'editeur de texte brut par defaut »).
 # Vrai identifiant ca.auxinux.AuxiText; l'ancien ca.auxinux.AuxiNuxOffice.Text
 # reste fourni (cache) par le paquet pour les reglages d'avant la 0.3.0.
@@ -37,8 +37,11 @@ text/x-patch=ca.auxinux.AuxiText.desktop
 text/css=ca.auxinux.AuxiText.desktop
 application/javascript=ca.auxinux.AuxiText.desktop
 text/javascript=ca.auxinux.AuxiText.desktop
-# PDF: AuxiPDF (AuxiOffice), qui remplace Okular (regle d'aporler, 2026-10-23:
-# une application AuxiNux installee remplace son equivalent).
-application/pdf=ca.auxinux.pdf.desktop
-# Courrier: AuxiMail (liens « mailto: » des pages Web et des documents).
-x-scheme-handler/mailto=AuxiMail.desktop
+# PDF: Okular depuis la 0.7.0 (AuxiOffice et son AuxiPDF ne sont plus dans
+# l'image). AuxiPDF reste en SECOND: la specification XDG prend le premier
+# lanceur INSTALLE de la liste, et ce fichier atteint aussi les machines deja
+# installees, qui gardent AuxiOffice sans avoir Okular.
+application/pdf=org.kde.okular.desktop;ca.auxinux.pdf.desktop;
+# Courrier: Thunderbird (Flatpak, propose par l'assistant), sinon AuxiMail sur
+# les machines qui l'ont gardee. Meme regle du premier lanceur installe.
+x-scheme-handler/mailto=org.mozilla.Thunderbird.desktop;AuxiMail.desktop;

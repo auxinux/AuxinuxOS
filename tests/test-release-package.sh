@@ -53,9 +53,24 @@ check "os-release dit toujours AuxiNux OS" \
   "$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/lib/os-release | grep -c '^PRETTY_NAME="AuxiNux OS ')" "1"
 check "os-release nomme la variante pour AuxiPak" \
   "$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/lib/os-release | grep -c '^VARIANT_ID=auxinuxos$')" "1"
-for dep in "auxinux-shell (>= 0.3.33)" auxioffice auxitext "auxipak (>= 1.0.11)" plymouth; do
+for dep in "auxinux-shell (>= 0.3.33)" auxitext "auxipak (>= 1.0.11)" plymouth; do
   check "tire ${dep}" "$(field Depends | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${dep}")" "1"
 done
+# 0.7.0: AuxiOffice, AuxiCorrect et AuxiMail ne sont plus exiges, seulement
+# SUGGERES (autoremove ne les retire pas des machines qui les ont gardes).
+for app in auxioffice auxicorrect auxi-mail; do
+  check "n'exige plus ${app}" "$(field Depends | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${app}")" "0"
+  check "suggere ${app}" "$(field Suggests | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${app}")" "1"
+done
+
+echo "== 1 quater. Cle du depot Brave pour Brave Origin (0.7.0) =="
+# Empreinte de brave.com/linux (brave-browser-archive-keyring.gpg), deja
+# verifiee par configure-apt-sources.sh jusqu'a la 0.5.0.
+check "cle Brave livree, empreinte attendue" \
+  "$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/share/keyrings/auxinux-brave-archive-keyring.gpg | sha256sum | cut -d' ' -f1)" \
+  "c85e85aa3d1783ffaa649ee8dbbc22af7f87192d304602d37e3018226b394788"
+check "cle Brave: pas un conffile" "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./conffiles | grep -c keyrings)" "0"
+check "aucun depot Brave livre" "$(dpkg-deb -c "${DEB}" | grep -c 'sources.list.d/brave')" "0"
 
 echo "== 1 ter. Socle du bureau pour auxi check/repair (2026-10-26) =="
 SOCLE="$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/share/auxinuxos/socle-bureau.list)"
@@ -157,12 +172,14 @@ check "architecture arm64" "$(dpkg-deb -f "${ADEB}" Architecture)" "arm64"
 check "arm64: aucune recommandation Virtua (amd64 seulement)" "$(dpkg-deb -f "${ADEB}" Recommends)" ""
 check "arm64: pas de source Virtua" "$(dpkg-deb -c "${ADEB}" | grep -c virtua.sources)" "0"
 check "arm64: control sans ligne vide" "$(dpkg-deb --ctrl-tarfile "${ADEB}" | tar -xO ./control | grep -c '^$')" "0"
-# 2026-10-26: AuxiOffice, AuxiText, AuxiCorrect et AuxiPak publies en arm64;
-# AuxiMail pas encore.
-check "arm64: tire AuxiOffice, AuxiText, AuxiCorrect, AuxiPak" \
-  "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -cE 'auxioffice|auxitext|auxicorrect|auxipak')" "4"
+# 0.7.0: AuxiText et AuxiPak exiges; AuxiOffice et AuxiCorrect suggeres;
+# AuxiMail (absent en arm64) ni l'un ni l'autre.
+check "arm64: tire AuxiText et AuxiPak" \
+  "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -cE 'auxitext|auxipak')" "2"
+check "arm64: suggere AuxiOffice et AuxiCorrect" \
+  "$(dpkg-deb -f "${ADEB}" Suggests | tr ',' '\n' | grep -cE 'auxioffice|auxicorrect')" "2"
 check "arm64: pas d'AuxiMail (absent en arm64)" \
-  "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -c 'auxi-mail')" "0"
+  "$(dpkg-deb -f "${ADEB}" Depends Suggests | tr ',' '\n' | grep -c 'auxi-mail')" "0"
 check "arm64: noyau, Shell et Plymouth tires" \
   "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -cE 'kernel-auxinuxos|auxinux-shell|plymouth')" "3"
 

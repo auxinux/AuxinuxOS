@@ -5,9 +5,9 @@
 //! Securite: toute ecriture sous /etc passe par `pkexec` (agent polkit). Les
 //! cles sont installees sous /etc/apt/keyrings avec `Signed-By` (jamais
 //! apt-key). Les depots systeme (auxinux*) sont proteges contre la
-//! suppression. Le depot de Brave ne l'est plus depuis le 2026-10-29: Brave
-//! vient de Flathub, et son ancien depot DEB se retire comme n'importe quel
-//! autre.
+//! suppression. Le depot de Brave ne l'est pas: depuis la 0.7.0, il n'existe
+//! que si l'on a choisi Brave Origin dans l'assistant (qui l'ecrit), et le
+//! retirer reste un choix de la personne.
 
 use std::fs;
 use std::path::Path;

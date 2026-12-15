@@ -295,10 +295,19 @@ NOTES="$(sed -e '/^[[:space:]]*$/d' -e 's/^/ /' "${RELEASE_DIR}/NOUVEAUTES")"
 REL_DEPENDS="auxi (>= ${VERSION}), auxinux-center (>= ${VERSION}), auxinuxos-agent-update (>= ${VERSION})"
 REL_DEPENDS="${REL_DEPENDS}, kernel-auxinuxos, auxinux-shell (>= 0.3.33)"
 # Applications AuxiNux publiees pour les deux architectures (arm64 depuis le
-# 2026-10-26); AuxiMail n'existe encore qu'en amd64.
-REL_DEPENDS="${REL_DEPENDS}, auxioffice, auxitext, auxicorrect, auxipak (>= 1.0.11)"
+# 2026-10-26).
+REL_DEPENDS="${REL_DEPENDS}, auxitext, auxipak (>= 1.0.11)"
+# AuxiOffice, AuxiCorrect et AuxiMail ne sont plus exiges depuis la 0.7.0
+# (decision d'aporler, 2026-12-15: LibreOffice en Flatpak, Okular). Les
+# machines deja installees les GARDENT: une machine passee par une mise a jour
+# qui les a tires les a marques « automatiques », et sans plus personne pour
+# les exiger, `auxi autoremove` les emporterait. Un SUGGESTS les protege
+# (APT::AutoRemove::SuggestsImportant, vrai par defaut) sans jamais les
+# installer: apt n'installe pas les suggestions, et release_new_recommends
+# (auxi) ne lit que les Recommends.
+REL_SUGGESTS="auxioffice, auxicorrect"
 if [[ "${ARCH}" == "amd64" ]]; then
-  REL_DEPENDS="${REL_DEPENDS}, auxi-mail"
+  REL_SUGGESTS="${REL_SUGGESTS}, auxi-mail"
 fi
 REL_DEPENDS="${REL_DEPENDS}, plymouth, base-files"
 # AuxiNux Virtua Desktop (0.6.0): RECOMMANDE et non exige. Son depot (Virtua)
@@ -319,6 +328,7 @@ Section: admin
 Priority: important
 Depends: ${REL_DEPENDS}
 ${REL_RECOMMENDS:+Recommends: ${REL_RECOMMENDS}}
+Suggests: ${REL_SUGGESTS}
 Replaces: auxinux-center (<< 0.2.3)
 Breaks: auxinux-center (<< 0.2.3)
 Homepage: ${HOMEPAGE}

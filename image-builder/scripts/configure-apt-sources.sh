@@ -231,13 +231,13 @@ if [[ "${ARCH}" == "amd64" ]]; then
     "${ROOTFS}/etc/apt/sources.list.d/debian-i386.sources.disabled"
 fi
 
-# Plus de depot Brave (decision d'aporler, 2026-10-29): Brave s'installe
-# depuis Flathub (com.brave.Browser, publie et verifie par Brave Software),
-# comme les autres navigateurs de l'assistant. Sa politique de confidentialite
-# geree (/etc/brave/policies/managed/auxinux-privacy.json) s'applique aussi au
-# Flatpak, qui lit les politiques de l'hote (permission host-etc). Livre
-# jusqu'a la 0.5.0 desactive avec sa cle: un rootfs reutilise peut encore les
-# porter, on les retire.
+# Aucun depot Brave dans l'image. Depuis la 0.7.0, Brave Origin (coche
+# d'avance dans l'assistant, absent de Flathub) vient du depot officiel de
+# Brave: auxinux-assistant-apply l'ecrit QUAND il est choisi, avec la cle que
+# livre auxinuxos-release (/usr/share/keyrings/auxinux-brave-archive-keyring.gpg,
+# empreinte verifiee par tests/test-release-package.sh). Livres jusqu'a la
+# 0.5.0 (desactive) avec la cle de brave-keyring: un rootfs reutilise peut
+# encore les porter, on les retire.
 sudo rm -f "${ROOTFS}/etc/apt/sources.list.d/brave-browser-release.sources" \
   "${ROOTFS}/etc/apt/sources.list.d/brave-browser-release.sources.disabled" \
   "${ROOTFS}/usr/share/keyrings/brave-browser-archive-keyring.gpg"

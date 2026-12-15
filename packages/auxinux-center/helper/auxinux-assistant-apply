@@ -9,7 +9,12 @@
 #
 # Usage:
 #   auxinux-assistant-apply [--profil bureautique|multimedia|gaming]
-#                           [--deb PAQUET]... [--flatpak APP_ID]...
+#                           [--brave-origin] [--deb PAQUET]... [--flatpak APP_ID]...
+#
+# --brave-origin (0.7.0): Brave Origin n'est pas sur Flathub. Le depot
+# officiel de Brave est ecrit a ce moment-la (jamais avant: actif, il ferait
+# contacter Brave a chaque `apt update` chez qui ne l'a pas choisi), avec la
+# cle livree par auxinuxos-release, puis le paquet brave-origin est installe.
 #
 # Sortie: la sortie de `auxi --yes --progress`, plus une ligne
 #   auxinux-etape:N:TOTAL:LIBELLE
@@ -22,6 +27,17 @@ set -uo pipefail
 
 AUXI="/usr/bin/auxi"
 PROFILE_BIN="/usr/bin/auxinux-profile"
+SOURCES_DIR="/etc/apt/sources.list.d"
+# Nom choisi par Brave dans ses propres instructions (brave.com/linux): qui les
+# suit remplace ce fichier au lieu d'en creer un second, ce qui donnerait deux
+# Signed-By pour le meme depot et ferait echouer TOUT `apt update`.
+BRAVE_SOURCE="brave-browser-release.sources"
+BRAVE_HOST="brave-browser-apt-release.s3.brave.com"
+# Cle a NOUS (auxinuxos-release), pas /usr/share/keyrings/brave-browser-
+# archive-keyring.gpg: celle-la appartient au paquet brave-keyring, et le
+# retrait de Brave Origin l'emporterait en laissant le depot actif, sans cle
+# (« Failed to parse keyring »: plus aucune mise a jour).
+BRAVE_KEYRING="/usr/share/keyrings/auxinux-brave-archive-keyring.gpg"
 
 # Banc d'essai (tests/test-assistant-apply.sh): chemins remplaces par des
 # stubs. Honore UNIQUEMENT hors root -- en root, aucune variable
@@ -29,6 +45,8 @@ PROFILE_BIN="/usr/bin/auxinux-profile"
 if [[ "${EUID}" -ne 0 && -n "${AUXINUX_ASSISTANT_TEST_ROOT:-}" ]]; then
   AUXI="${AUXINUX_ASSISTANT_TEST_ROOT}/auxi"
   PROFILE_BIN="${AUXINUX_ASSISTANT_TEST_ROOT}/auxinux-profile"
+  SOURCES_DIR="${AUXINUX_ASSISTANT_TEST_ROOT}/sources.list.d"
+  BRAVE_KEYRING="${AUXINUX_ASSISTANT_TEST_ROOT}/brave.gpg"
 fi
 
 die() {
@@ -43,6 +61,7 @@ valid_id() {
 }
 
 PROFIL=""
+BRAVE_ORIGIN=0
 DEBS=()
 FLATPAKS=()
 while [[ $# -gt 0 ]]; do
@@ -53,6 +72,7 @@ while [[ $# -gt 0 ]]; do
         *) die "profil inconnu: ${2:-}" ;;
       esac
       shift 2 ;;
+    --brave-origin) BRAVE_ORIGIN=1; shift ;;
     --deb)
       valid_id "${2:-}" || die "nom de paquet invalide: ${2:-}"
       DEBS+=("$2"); shift 2 ;;
@@ -63,6 +83,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "${BRAVE_ORIGIN}" -eq 1 ]] && DEBS+=("brave-origin")
+
 TOTAL=0
 [[ -n "${PROFIL}" ]] && TOTAL=$((TOTAL + 1))
 [[ "${#DEBS[@]}" -gt 0 ]] && TOTAL=$((TOTAL + 1))
@@ -71,6 +93,37 @@ TOTAL=$((TOTAL + ${#FLATPAKS[@]}))
 
 STEP=0
 FAILED=()
+
+# Depot officiel de Brave, ecrit seulement s'il n'est pas deja configure.
+# Deja present sous un AUTRE nom (ajoute a la main), on le laisse: une seconde
+# source du meme depot avec une autre cle ferait echouer tout `apt update`.
+brave_repository() {
+  local f
+  for f in "${SOURCES_DIR}"/*.sources "${SOURCES_DIR}"/*.list; do
+    [[ -f "${f}" && "$(basename "${f}")" != "${BRAVE_SOURCE}" ]] || continue
+    if grep -v '^[[:space:]]*#' "${f}" | grep -qF "${BRAVE_HOST}"; then
+      echo "Dépôt de Brave déjà configuré ($(basename "${f}"))."
+      return 0
+    fi
+  done
+  if [[ ! -s "${BRAVE_KEYRING}" ]]; then
+    echo "Clé du dépôt de Brave absente (${BRAVE_KEYRING}): mettez à jour AuxiNux OS." >&2
+    return 1
+  fi
+  local tmp="${SOURCES_DIR}/${BRAVE_SOURCE}.tmp"
+  printf '%s\n' \
+    "# Depot officiel de Brave, active par l'assistant d'AuxiNux OS pour Brave Origin." \
+    "Types: deb" \
+    "URIs: https://${BRAVE_HOST}" \
+    "Suites: stable" \
+    "Components: main" \
+    "Architectures: amd64 arm64" \
+    "Signed-By: ${BRAVE_KEYRING}" >"${tmp}" || return 1
+  chmod 0644 "${tmp}" && mv -f "${tmp}" "${SOURCES_DIR}/${BRAVE_SOURCE}" || return 1
+  # Reliquat d'avant la 0.5.1 (depot livre desactive): sans objet desormais.
+  rm -f "${SOURCES_DIR}/${BRAVE_SOURCE}.disabled"
+}
+
 step() {
   STEP=$((STEP + 1))
   echo "auxinux-etape:${STEP}:${TOTAL}:$1"
@@ -84,12 +137,17 @@ fi
 if [[ "${#DEBS[@]}" -gt 0 ]]; then
   step "Paquets système: ${DEBS[*]}"
   deb_ok=1
+  if [[ "${BRAVE_ORIGIN}" -eq 1 ]]; then
+    brave_repository || deb_ok=0
+  fi
   # Les index sont rafraichis AVANT: ceux de l'image datent de sa construction.
   # AUXI_DEB_SYSTEME: ces paquets sont choisis par l'assistant, pas par une
   # recherche d'application -- ils s'installent meme quand l'installation DEB
   # d'applications est desactivee (auxi set deb).
-  "${AUXI}" --yes --progress update --deb && \
-    AUXI_DEB_SYSTEME=1 "${AUXI}" --yes --progress install --deb "${DEBS[@]}" || deb_ok=0
+  if [[ "${deb_ok}" -eq 1 ]]; then
+    "${AUXI}" --yes --progress update --deb && \
+      AUXI_DEB_SYSTEME=1 "${AUXI}" --yes --progress install --deb "${DEBS[@]}" || deb_ok=0
+  fi
   [[ "${deb_ok}" -eq 1 ]] || FAILED+=("${DEBS[@]}")
 fi
 

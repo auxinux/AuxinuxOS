@@ -54,11 +54,41 @@ check "Brave installe en Flatpak" "$(grep -c 'install --flatpak com.brave.Browse
 check "un appel par Flatpak" "$(grep -c 'install --flatpak' "${CALLS}")" "3"
 check "aucun appel apt" "$(grep -c -- '--deb' "${CALLS}")" "0"
 
-echo "== 2. L'ancienne option --brave (depot DEB) est refusee =="
+echo "== 2. Brave Origin (0.7.0): depot officiel de Brave, en DEB =="
 reset
 bash "${HELPER}" --brave >/dev/null 2>&1
-check "--brave refuse" "$?" "64"
+check "l'ancienne option --brave est refusee" "$?" "64"
 check "rien n'a ete execute" "$(wc -l <"${CALLS}" | tr -d ' ')" "0"
+SRC="${T}/sources.list.d/brave-browser-release.sources"
+# Sans la cle livree par auxinuxos-release: echec, sans depot ni apt.
+out="$(bash "${HELPER}" --brave-origin --flatpak org.videolan.VLC 2>&1)"
+check "sans cle: echec rendu" "$?" "1"
+check "sans cle: aucun depot ecrit" "$([[ -e ${SRC} ]] && echo oui || echo non)" "non"
+check "sans cle: apt pas appele" "$(grep -c -- '--deb' "${CALLS}")" "0"
+check "sans cle: VLC installe quand meme" "$(grep -c 'install --flatpak org.videolan.VLC' "${CALLS}")" "1"
+check "sans cle: echec nomme" "$(grep -c 'Échec pour: brave-origin' <<<"${out}")" "1"
+reset
+printf 'cle' >"${T}/brave.gpg"
+touch "${T}/sources.list.d/brave-browser-release.sources.disabled"
+out="$(bash "${HELPER}" --brave-origin 2>&1)"
+check "code de sortie" "$?" "0"
+check "une seule etape" "$(grep -c '^auxinux-etape:' <<<"${out}")" "1"
+check "depot ecrit" "$(grep -c '^URIs: https://brave-browser-apt-release.s3.brave.com$' "${SRC}")" "1"
+check "depot signe par NOTRE cle (pas celle de brave-keyring)" "$(grep '^Signed-By:' "${SRC}")" "Signed-By: ${T}/brave.gpg"
+check "ancien depot desactive retire" "$([[ -e ${SRC}.disabled ]] && echo oui || echo non)" "non"
+check "index rafraichis AVANT l'installation" "$(sed -n 1p "${CALLS}")" "auxi --yes --progress update --deb"
+check "brave-origin installe en DEB" "$(sed -n 2p "${CALLS}")" "auxi --yes --progress install --deb brave-origin"
+# Depot deja ajoute a la main sous un autre nom: on n'en cree pas un second
+# (deux Signed-By pour un meme depot = plus aucun apt update).
+reset
+rm -f "${SRC}"
+printf 'deb [signed-by=/x.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main\n' \
+  >"${T}/sources.list.d/brave-a-la-main.list"
+bash "${HELPER}" --brave-origin >/dev/null 2>&1
+check "depot existant: code de sortie" "$?" "0"
+check "depot existant: pas de second depot" "$([[ -e ${SRC} ]] && echo oui || echo non)" "non"
+check "depot existant: brave-origin installe" "$(grep -c 'install --deb brave-origin' "${CALLS}")" "1"
+rm -f "${T}/sources.list.d/brave-a-la-main.list"
 reset
 bash "${HELPER}" --deb vlc >/dev/null 2>&1
 check "--deb: code de sortie" "$?" "0"
