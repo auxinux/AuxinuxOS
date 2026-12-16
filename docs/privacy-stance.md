@@ -51,12 +51,16 @@ controle STATIQUE: il ne regarde aucun trafic reseau.
   l'assistant de premier demarrage PROPOSE navigateur, bureautique, lecteur,
   applications du profil et outils de vie privee. Rien n'est installe avant le
   recapitulatif, et Steam n'est jamais coche d'avance.
-- Plus aucun depot Brave dans les sources APT (2026-10-29): Brave s'installe
-  depuis Flathub (com.brave.Browser, publie et verifie par Brave Software),
-  comme les autres navigateurs. check-rootfs.sh refuse une image qui porte
-  encore le depot ou sa cle. Le DEB reste possible si on le force (depot
-  ajoute a la main + `auxi install --allow-deb`).
-- Brave: policy managee `/etc/brave/policies/managed/auxinux-privacy.json`
+- Aucun depot Brave dans l'IMAGE (check-rootfs.sh le refuse). Depuis la
+  0.7.0, Brave Origin est le navigateur coche d'avance dans l'assistant; Brave
+  ne le publie pas sur Flathub, il vient donc de son depot officiel, que
+  l'assistant n'ecrit QUE s'il est choisi (pas de contact avec Brave a chaque
+  `apt update` chez qui ne l'a pas choisi), signe par une cle verifiee livree
+  par auxinuxos-release. A savoir: le paquet brave-keyring, tire par Brave
+  Origin, pose aussi sa cle dans /etc/apt/trusted.gpg.d (pratique de Brave).
+  Brave (com.brave.Browser) reste propose en Flatpak.
+- Brave et Brave Origin: policy managee `/etc/brave/policies/managed/auxinux-privacy.json`
+  (Brave Origin lit le meme dossier, verifie dans son paquet 1.91.171)
   desactivant les rapports de metriques, la collecte anonymisee, Sync, Rewards,
   Wallet, VPN et le service de conversation intégré. A confirmer: clef exacte de desactivation P3A selon
   la liste de politiques Brave en vigueur. Le Flatpak l'applique aussi: son

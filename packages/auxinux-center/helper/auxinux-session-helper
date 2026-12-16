@@ -22,7 +22,7 @@ set -euo pipefail
 #  - sddm-theme-debian-breeze et kde-config-sddm: le theme de connexion reste
 #    celui d'AuxiNux;
 #  - kwin-x11: session X11 de secours inutile ici;
-#  - okular: AuxiPDF est le lecteur PDF.
+#  - okular: deja dans le socle depuis la 0.7.0 (lecteur PDF par defaut).
 # Liste FIGEE cote root: le centre ne transmet aucun nom de paquet.
 PLASMA_PACKAGES=(
   plasma-desktop plasma-workspace kwin-wayland systemsettings kinfocenter

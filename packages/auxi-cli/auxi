@@ -7,6 +7,9 @@ APT_CONF="/etc/auxinux/apt.conf"
 # apt/apt-get renvoyes vers auxi et son point de restauration.
 APPS_CONF="/etc/auxinux/apps.conf"
 APT_REAL_DIR="/usr/lib/auxinux/apt-real"
+# Depots APT (auxi sources, auxi check). Reglables pour les tests seulement.
+APT_ETC="${AUXI_APT_ETC:-/etc/apt}"
+THIRD_PARTY_STATE="${AUXI_THIRD_PARTY_STATE:-/var/lib/auxinux/apt-third-party}"
 SNAPPER_CONFIG="root"
 BTRFS_TOPLEVEL_MNT="/run/auxinux-btrfs-toplevel"
 SNAPSHOT_OVERLAY_LOWER="/run/auxinux-snapshot/lower"
@@ -66,10 +69,11 @@ Usage:
   auxi autoremove [--deb|--flatpak]
   auxi check [--porcelain]
   auxi repair
+  auxi sources [--porcelain]
   auxi clean
   auxi autoclean
   auxi snapshot [DESCRIPTION]
-  auxi snapshots
+  auxi snapshots [delete NUMBER]
   auxi rollback [NUMBER] [--yes]
   auxi rollback-cleanup [--yes]
   auxi set apt=true|false
@@ -91,8 +95,14 @@ deletes downloaded DEB files that can no longer be installed, clean all of
 them. A snapshot is taken before any DEB removal.
 
 check verifies AuxiNux OS (AuxiNux packages kept back or missing, AuxiNux
-Shell dependencies, altered files, interrupted installations) without changing
-anything; repair fixes what can be fixed, after a named snapshot.
+Shell dependencies, altered files, interrupted installations, third-party APT
+repositories) without changing anything; repair fixes what can be fixed, after
+a named snapshot. sources lists the third-party APT repositories (neither
+Debian, AuxiNux nor Brave).
+
+apt and apt-get work directly (since AuxiNux OS 0.7.0): every transaction
+takes a snapshot first, and the kernel, AuxiNux Shell and the control center
+cannot be removed by accident (auxinuxos-release is protected).
 
 Global options (before the command):
   --yes       answer yes to every question, keep modified configuration files
@@ -120,10 +130,11 @@ Usage:
   auxi autoremove [--deb|--flatpak]
   auxi check [--porcelain]
   auxi repair
+  auxi sources [--porcelain]
   auxi clean
   auxi autoclean
   auxi snapshot [DESCRIPTION]
-  auxi snapshots
+  auxi snapshots [delete NUMÉRO]
   auxi rollback [NUMÉRO] [--yes]
   auxi rollback-cleanup [--yes]
   auxi set apt=true|false
@@ -146,8 +157,15 @@ autoclean supprime les paquets DEB téléchargés qui ne peuvent plus servir,
 clean les supprime tous. Un instantané est pris avant tout retrait DEB.
 
 check vérifie AuxiNux OS (paquets AuxiNux retenus ou absents, dépendances
-d'AuxiNux Shell, fichiers altérés, installations interrompues) sans rien
-modifier; repair corrige ce qui peut l'être, après un instantané nommé.
+d'AuxiNux Shell, fichiers altérés, installations interrompues, dépôts APT
+tiers) sans rien modifier; repair corrige ce qui peut l'être, après un
+instantané nommé. sources liste les dépôts APT tiers (ni Debian, ni AuxiNux,
+ni Brave).
+
+apt et apt-get fonctionnent directement (depuis AuxiNux OS 0.7.0): chaque
+transaction pose d'abord un instantané, et le noyau, AuxiNux Shell et le
+centre de contrôle ne peuvent pas être retirés par mégarde (auxinuxos-release
+est protégé).
 
 Options globales (avant la commande):
   --yes       répond oui à toutes les questions, garde les fichiers de
@@ -496,7 +514,62 @@ run_snapshot() {
 
 run_snapshot_list() {
   require_snapshots
-  snapper -c "${SNAPPER_CONFIG}" list
+  case "${1:-}" in
+    "") snapper -c "${SNAPPER_CONFIG}" list ;;
+    delete) shift; run_snapshot_delete "$@" ;;
+    *) say_err "Usage: auxi snapshots [delete NUMÉRO]" "Usage: auxi snapshots [delete NUMBER]"; exit 64 ;;
+  esac
+}
+
+# auxi snapshots delete NUMERO (0.7.0, page Restauration du centre): libere la
+# place d'un point de restauration. Snapper le permet deja; ce que ce
+# chemin ajoute, ce sont les refus qui protegent le retour en arriere:
+#   - jamais l'etat d'origine (« Installation initiale »): c'est le recours
+#     ultime, celui qu'on cherche quand tout le reste a echoue;
+#   - jamais l'instantane sur lequel la machine a demarre (menu GRUB);
+#   - un point « pre » emporte son « post » (la paire n'a plus de sens seule,
+#     et le centre n'affiche que le « pre »).
+run_snapshot_delete() {
+  require_root_for_config snapshots delete "$@"
+  local number="${1:-}"
+  if [[ ! "${number}" =~ ^[0-9]+$ || "${number}" == 0 ]]; then
+    say_err "Numéro d'instantané invalide: ${number}" "Invalid snapshot number: ${number}"
+    exit 64
+  fi
+  local cmdline="${AUXI_PROC_CMDLINE:-/proc/cmdline}"
+  if grep -qw 'auxinux.snapshot=1' "${cmdline}" 2>/dev/null \
+     && grep -Eq "(@snapshots|\.snapshots)/${number}/snapshot" "${cmdline}" 2>/dev/null; then
+    say_err "Le système a démarré sur l'instantané ${number}: il ne peut pas être supprimé." \
+            "The system booted from snapshot ${number}: it cannot be deleted."
+    exit 65
+  fi
+  local csv
+  csv="$(snapper -c "${SNAPPER_CONFIG}" --machine-readable csv list 2>/dev/null)" || {
+    say_err "Lecture des instantanés impossible." "Could not read the snapshots."
+    exit 69
+  }
+  # Colonnes lues par leur NOM dans l'en-tete (leur ordre change entre les
+  # versions de snapper), et la description en DERNIER champ utile: elle peut
+  # contenir des virgules... sauf celles que le centre refuse a la creation.
+  local found desc posts
+  read -r found desc posts < <(awk -F',' -v n="${number}" '
+    NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+    $col["number"] == n { found = 1; d = (col["description"] ? $col["description"] : "") }
+    col["pre-number"] && $col["pre-number"] == n && $col["type"] == "post" { p = p (p ? "," : "") $col["number"] }
+    END { gsub(/ /, "_", d); print (found ? "oui" : "non"), (d == "" ? "-" : d), (p == "" ? "-" : p) }' <<<"${csv}")
+  if [[ "${found}" != oui ]]; then
+    say_err "Instantané ${number} introuvable." "Snapshot ${number} not found."
+    exit 69
+  fi
+  if [[ "${desc}" == Installation_initiale* ]]; then
+    say_err "L'instantané ${number} est l'état d'origine du système: il est conservé." \
+            "Snapshot ${number} is the system's original state: it is kept."
+    exit 65
+  fi
+  local -a numbers=("${number}")
+  [[ "${posts}" == - ]] || IFS=',' read -ra numbers <<<"${number},${posts}"
+  snapper -c "${SNAPPER_CONFIG}" delete "${numbers[@]}"
+  say "Instantané ${number} supprimé." "Snapshot ${number} deleted."
 }
 
 # Restauration. Sur une disposition plate "@" (la notre), `snapper rollback`
@@ -1341,6 +1414,38 @@ integ_analyse() {
         "$(msg 'la session utilise la version installée' 'the session runs the installed version')"
     fi
   fi
+
+  # 7. Depots APT tiers (0.7.0): signales, jamais « repares ».
+  local -a tiers=() noms=()
+  mapfile -t tiers < <(third_party_sources)
+  title="$(msg 'Dépôts APT' 'APT repositories')"
+  if [[ ${#tiers[@]} -gt 0 ]]; then
+    for entry in "${tiers[@]}"; do noms+=("${entry%%$'\t'*} (${entry#*$'\t'})"); done
+    integ_add attention depots "${title}" \
+      "$(msg 'dépôts tiers' 'third-party repositories'): $(join_list "${noms[@]}")" \
+      "$(msg "Ils peuvent bloquer une mise à jour d'AuxiNux OS ou le passage à une version majeure. Retirez ceux dont vous ne vous servez plus (centre de contrôle, Sources)." \
+             'They may block an AuxiNux OS update or the move to a major version. Remove those you no longer use (control center, Sources).')"
+  else
+    integ_add ok depots "${title}" \
+      "$(msg 'seulement Debian, AuxiNux et Brave' 'only Debian, AuxiNux and Brave')"
+  fi
+
+  # 8. Repli de GRUB (0.7.0): un noyau qui ne demarrait pas a ete remplace par
+  # le dernier qui a marche. Signale, jamais « repare »: retenter un noyau
+  # est un choix (auxi kernel activate).
+  if [[ -r "${BOOTCOUNT_STATUS}" ]] && grep -qx 'fallback=1' "${BOOTCOUNT_STATUS}"; then
+    local failed running
+    failed="$(sed -n 's/^failed=//p' "${BOOTCOUNT_STATUS}" | head -n1)"
+    running="$(sed -n 's/^running=//p' "${BOOTCOUNT_STATUS}" | head -n1)"
+    integ_add attention demarrage "$(msg 'Démarrage du noyau' 'Kernel boot')" \
+      "$(msg "le noyau ${failed:-le plus récent} n'a pas démarré (3 essais); AuxiNux OS démarre sur ${running}" \
+             "kernel ${failed:-the newest one} did not boot (3 attempts); AuxiNux OS boots ${running}")" \
+      "$(msg 'Un prochain noyau sera essayé de lui-même. Pour réessayer celui-ci: sudo auxi kernel activate latest' \
+             'The next kernel will be tried automatically. To retry this one: sudo auxi kernel activate latest')"
+  elif [[ -r "${BOOTCOUNT_STATUS}" ]] && grep -qx 'fallback=0' "${BOOTCOUNT_STATUS}"; then
+    integ_add ok demarrage "$(msg 'Démarrage du noyau' 'Kernel boot')" \
+      "$(msg 'le noyau par défaut démarre' 'the default kernel boots')"
+  fi
 }
 
 # Quelque chose a reparer (la session ne se repare pas: il faut la rouvrir).
@@ -1361,6 +1466,122 @@ integ_print() {
     printf '%s %s: %s\n' "${mark}" "${title}" "${detail}"
     [[ -z "${advice}" ]] || printf '     %s\n' "${advice}"
   done
+}
+
+# --- Depots APT tiers (0.7.0) ------------------------------------------------
+#
+# apt direct est actif par defaut depuis la 0.7.0. Ce qui casse vraiment une
+# Debian, ce n'est pas apt: ce sont les depots TIERS. Un paquet qui s'installe
+# bien aujourd'hui bloque une mise a jour d'AuxiNux OS trois mois plus tard, ou
+# le passage a la version majeure suivante (Debian 14). Ils ne sont pas
+# interdits: ils sont SIGNALES (auxi check, auxi sources, et une fois apres
+# `apt update` quand un nouveau apparait).
+
+# Hotes connus: Debian (deb.debian.org, security.debian.org), AuxiNux (miroir
+# Debian, noyaux, applications, Virtua: dep.auxinux.ca) et Brave (Brave
+# Origin, coche d'avance dans l'assistant).
+known_apt_host() {
+  case "$1" in
+    auxinux.ca|*.auxinux.ca|debian.org|*.debian.org|brave-browser-apt-release.s3.brave.com) return 0 ;;
+  esac
+  return 1
+}
+
+# Une ligne « fichier<tab>hote » par depot ACTIF dont l'hote n'est pas connu
+# (une seule par couple). Formats « deb ... » (.list, options [..] comprises)
+# et deb822 (.sources, Enabled: no respecte, plusieurs URIs par paragraphe).
+third_party_sources() {
+  local f
+  {
+    for f in "${APT_ETC}/sources.list" "${APT_ETC}"/sources.list.d/*.list; do
+      [[ -f "${f}" ]] || continue
+      awk -v file="$(basename "${f}")" '
+        /^[[:space:]]*deb(-src)?[[:space:]]/ {
+          for (i = 2; i <= NF; i++) {
+            if ($i ~ /^\[/) { while (i <= NF && $i !~ /\]$/) i++; continue }
+            print file "\t" $i; break
+          }
+        }' "${f}"
+    done
+    for f in "${APT_ETC}"/sources.list.d/*.sources; do
+      [[ -f "${f}" ]] || continue
+      awk -v file="$(basename "${f}")" '
+        BEGIN { RS = ""; FS = "\n" }
+        {
+          on = 1; uris = ""
+          for (i = 1; i <= NF; i++) {
+            l = $i
+            if (l ~ /^[[:space:]]*#/) continue
+            if (tolower(l) ~ /^enabled:[[:space:]]*no/) on = 0
+            if (l ~ /^URIs:/) { sub(/^URIs:[[:space:]]*/, "", l); uris = l }
+          }
+          if (on && uris != "") {
+            n = split(uris, u, /[[:space:]]+/)
+            for (j = 1; j <= n; j++) if (u[j] != "") print file "\t" u[j]
+          }
+        }' "${f}"
+    done
+  } | while IFS=$'\t' read -r f uri; do
+    local host="${uri#*://}"
+    host="${host%%/*}"
+    host="${host%%:*}"
+    host="${host##*@}"
+    # file:, cdrom: (medias locaux): sans hote, rien a signaler.
+    [[ "${uri}" == *://* && -n "${host}" ]] || continue
+    known_apt_host "${host,,}" || printf '%s\t%s\n' "${f}" "${host,,}"
+  done | LC_ALL=C sort -u
+}
+
+# auxi sources [--porcelain | --notice]
+#   (sans option)  liste lisible des depots tiers;
+#   --porcelain    « fichier<tab>hote », une ligne par depot (centre);
+#   --notice       apres `apt update` (APT::Update::Post-Invoke-Success, root):
+#                  signale UNE fois les depots apparus depuis la derniere fois,
+#                  et seulement a un terminal. Sans droit d'ecrire l'etat
+#                  (hors root), ne dit rien. Ne fait jamais echouer apt.
+run_sources() {
+  local mode="${1:-}"
+  case "${mode}" in
+    ""|--porcelain|--notice) ;;
+    *) say_err "Usage: auxi sources [--porcelain]" "Usage: auxi sources [--porcelain]"; exit 64 ;;
+  esac
+  local -a tiers
+  mapfile -t tiers < <(third_party_sources)
+  case "${mode}" in
+    --porcelain)
+      [[ ${#tiers[@]} -eq 0 ]] || printf '%s\n' "${tiers[@]}"
+      ;;
+    --notice)
+      mkdir -p "$(dirname "${THIRD_PARTY_STATE}")" 2>/dev/null || true
+      [[ -w "$(dirname "${THIRD_PARTY_STATE}")" ]] || return 0
+      local -a nouveaux=()
+      local t
+      for t in "${tiers[@]}"; do
+        grep -qxF -- "${t}" "${THIRD_PARTY_STATE}" 2>/dev/null || nouveaux+=("${t}")
+      done
+      { [[ ${#tiers[@]} -eq 0 ]] || printf '%s\n' "${tiers[@]}"; } >"${THIRD_PARTY_STATE}" 2>/dev/null || return 0
+      [[ ${#nouveaux[@]} -gt 0 && ( -t 2 || "${AUXI_NOTICE_ALWAYS:-0}" == 1 ) ]] || return 0
+      {
+        say "AuxiNux OS: nouveau dépôt tiers:" "AuxiNux OS: new third-party repository:"
+        for t in "${nouveaux[@]}"; do printf '  %s (%s)\n' "${t%%$'\t'*}" "${t#*$'\t'}"; done
+        say "  Il peut bloquer une mise à jour d'AuxiNux OS. Retirez-le quand vous n'en aurez plus besoin." \
+            "  It may block an AuxiNux OS update. Remove it when you no longer need it."
+      } >&2
+      ;;
+    *)
+      if [[ ${#tiers[@]} -eq 0 ]]; then
+        say "Aucun dépôt APT tiers: seulement Debian, AuxiNux et Brave." \
+            "No third-party APT repository: only Debian, AuxiNux and Brave."
+        return 0
+      fi
+      say "Dépôts APT tiers (ni Debian, ni AuxiNux, ni Brave):" \
+          "Third-party APT repositories (neither Debian, AuxiNux nor Brave):"
+      local t
+      for t in "${tiers[@]}"; do printf '  %s (%s)\n' "${t%%$'\t'*}" "${t#*$'\t'}"; done
+      say "Ils peuvent bloquer une mise à jour d'AuxiNux OS ou le passage à une version majeure." \
+          "They may block an AuxiNux OS update or the move to a major version."
+      ;;
+  esac
 }
 
 run_check() {
@@ -1513,6 +1734,11 @@ GRUBENV="${AUXI_GRUBENV:-/boot/grub/grubenv}"
 GRUB_DEFAULT_D="${AUXI_GRUB_DEFAULT_D:-/etc/default/grub.d}"
 SOURCES_D="${AUXI_SOURCES_D:-/etc/apt/sources.list.d}"
 KERNEL_PIN_FILE="50-auxinux-noyau.cfg"
+# Repli de GRUB (0.7.0): voir /usr/lib/auxinux/auxinux-bootcount.
+# Un programme a lancer: le remplacer n'est permis qu'aux tests, hors root.
+BOOTCOUNT="/usr/lib/auxinux/auxinux-bootcount"
+[[ "${EUID}" -eq 0 || -z "${AUXI_BOOTCOUNT:-}" ]] || BOOTCOUNT="${AUXI_BOOTCOUNT}"
+BOOTCOUNT_STATUS="${AUXI_BOOTCOUNT_STATUS:-/run/auxinux/bootcount}"
 KERNEL_DEV_SOURCE="auxinuxos-kernel-dev.sources"
 
 # Architecture native (dpkg), lue une fois. AUXI_TEST_ARCH la force pour les
@@ -1815,11 +2041,19 @@ kernel_unpin() {
   grub-editenv "${GRUBENV}" unset saved_entry 2>/dev/null || true
 }
 
+# Choisir un noyau, c'est aussi demander a GRUB de le retenter s'il s'etait
+# replie sur un ancien (noyau qui ne demarrait pas).
+kernel_clear_fallback() {
+  [[ -x "${BOOTCOUNT}" ]] || return 0
+  "${BOOTCOUNT}" clear >/dev/null 2>&1 || true
+}
+
 run_kernel_activate() {
   local v="${1:-}"
   if [[ "${v}" == "latest" ]]; then
     require_root_for_deb kernel activate latest
     kernel_unpin
+    kernel_clear_fallback
     say "Le noyau le plus récent sera utilisé au prochain démarrage." \
         "The newest kernel will be used on next boot."
     return 0
@@ -1831,6 +2065,7 @@ run_kernel_activate() {
     exit 1
   fi
   kernel_set_default "${v}"
+  kernel_clear_fallback
   say "Le noyau ${v} sera utilisé au prochain démarrage." \
       "Kernel ${v} will be used on next boot."
 }
@@ -2127,6 +2362,9 @@ case "${1:-}" in
   repair)
     shift; run_repair "$@"
     ;;
+  sources)
+    shift; run_sources "$@"
+    ;;
   clean)
     require_root_for_deb clean
     apt_get clean
@@ -2139,7 +2377,7 @@ case "${1:-}" in
     shift; run_snapshot "$@"
     ;;
   snapshots)
-    shift; run_snapshot_list
+    shift; run_snapshot_list "$@"
     ;;
   rollback)
     shift; run_rollback "$@"

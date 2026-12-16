@@ -5,9 +5,36 @@ continuer d'exister et de fonctionner.
 
 ## Comportement par defaut
 
-Les commandes directes `apt` et `apt-get` sont masquées par un wrapper
-utilisateur, qui explique d'utiliser `auxi` (`apt-cache`, en lecture seule,
-reste disponible : voir plus bas).
+Depuis AuxiNux OS 0.7.0 (décision d'aporler, 2026-12-15), **`apt` et `apt-get`
+fonctionnent directement**. Ce qui justifiait de les masquer est couvert
+autrement :
+
+- **chaque transaction dpkg pose un instantané** (hook
+  `80auxinux-snapshot`, voir plus bas), quel que soit le chemin : apt, auxi,
+  le centre ;
+- **`auxinuxos-release` est protégé** (`Protected: yes`). dpkg refuse de le
+  retirer, et apt refuse de retirer ce qu'il exige (noyau, AuxiNux Shell,
+  `auxi`, le centre, Plymouth), même avec `--allow-remove-essential`. Un
+  `apt remove` mal lu ne peut plus emporter le bureau. Retirer le paquet
+  lui-même reste possible, volontairement : `--allow-remove-essential` puis
+  « Yes, do as I say! » ;
+- **les dépôts tiers sont signalés** : c'est ce qui casse vraiment une Debian
+  (une mise à jour d'AuxiNux OS ou le passage à Debian 14 bloqués des mois
+  plus tard). `auxi sources` les liste, `auxi check` (et la page Santé du
+  centre) les signale, et un `apt update` dans un terminal prévient **une
+  fois** quand un nouveau apparaît (`81auxinux-third-party`). Connus : Debian,
+  `*.auxinux.ca`, et le dépôt de Brave (Brave Origin).
+
+`apt install` dans un terminal rappelle en une ligne que `auxi install NOM`
+installe la version Flathub (isolée, plus récente). Flatpak reste la source
+par défaut d'`auxi install` et du centre.
+
+Les machines installées avant la 0.7.0 passent en apt direct **une fois**, à
+la mise à jour vers la 0.7.0 ; ensuite `sudo auxi set apt=false` est respecté.
+
+Avec `apt=false`, les commandes directes `apt` et `apt-get` sont masquées par
+un wrapper utilisateur, qui explique d'utiliser `auxi` (`apt-cache`, en
+lecture seule, reste disponible : voir plus bas).
 
 Exemples:
 
@@ -23,14 +50,22 @@ auxi install org.mozilla.firefox
 sudo auxi install --deb nom-du-paquet   # seulement si deb=true (voir plus bas)
 ```
 
-Les **mises à jour** passent toujours, même `apt` masqué et même si DEB est
-désactivé :
+Les **mises à jour** passent **toujours par `auxi`**, `apt` direct ou masqué
+(exigence d'aporler, 2026-12-15) et même si DEB est désactivé :
 
-- `apt update` devient `auxi update --deb` ; `apt upgrade`, `apt full-upgrade`
-  et `apt dist-upgrade` deviennent `auxi os upgrade` (point de restauration si
-  la version d'AuxiNux OS change, nouveaux noyaux acceptés, rien n'est
-  retiré). Avec des noms de paquets (`apt upgrade firefox`), le refus habituel
-  s'applique.
+- dans un terminal, `apt update` devient `auxi update` (listes DEB et
+  Flatpak) ; `apt upgrade`, `apt full-upgrade` et `apt dist-upgrade`
+  deviennent `auxi upgrade` (applications Flatpak, puis le système) ;
+- sans terminal (apt-daily, scripts), seulement la partie DEB, comme avant :
+  `auxi update --deb` et `auxi os upgrade`.
+
+  Dans les deux cas : point de restauration nommé si la version d'AuxiNux OS
+  change, nouveaux noyaux et nouvelles recommandations de la version
+  acceptés, rien n'est retiré. Avec des noms de paquets
+  (`apt upgrade firefox`) ou en simulation (`-s`, `-d`), ce n'est pas la mise
+  à jour du système : apt direct s'en charge (refus habituel si apt est
+  masqué). Le vrai apt reste joignable :
+  `/usr/lib/auxinux/apt-real/apt full-upgrade`.
 - Dans un terminal, une commande `auxi` qui exige root (`auxi update`,
   `auxi upgrade`, `auxi os upgrade`…) se relance d'elle-même par `sudo` au
   lieu d'échouer. Sans terminal, elle s'arrête avec un message.
@@ -120,18 +155,18 @@ Le noyau d'essai est un paquet **distinct** du noyau stable : activer la source
 kernel-dev n'installe rien tant qu'on ne choisit pas une version. Une fois un
 noyau d'essai installé, `osupdate` suit les nouveaux noyaux d'essai.
 
-## Reactivation explicite
+## Masquer apt (comportement d'avant la 0.7.0)
 
-Un utilisateur administrateur peut reactiver les commandes APT directes:
-
-```bash
-sudo auxi set apt=true
-```
-
-Pour revenir au comportement guide:
+Un administrateur peut renvoyer `apt` et `apt-get` vers `auxi` :
 
 ```bash
 sudo auxi set apt=false
+```
+
+Pour revenir au défaut (apt direct) :
+
+```bash
+sudo auxi set apt=true
 ```
 
 ## L'instantané ne dépend pas de cette politique

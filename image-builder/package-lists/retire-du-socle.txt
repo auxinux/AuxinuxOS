@@ -1,6 +1,6 @@
 # Paquets RETIRES du socle d'AuxiNux OS: le bureau KDE Plasma et ce qui ne
 # servait qu'a lui (decision d'aporler, 2026-10-23), et les equivalents des
-# applications AuxiNux (Okular: AuxiPDF).
+# applications AuxiNux. (Okular en est sorti en 0.7.0: lecteur PDF par defaut.)
 #
 # Ce n'est pas une liste d'installation: build-image.sh les PURGE d'un rootfs
 # reutilise (sinon ils restent, marques installes a la main) et
@@ -36,8 +36,6 @@ plasma-firewall
 kwalletmanager
 
 # --- Remplaces par une application AuxiNux ----------------------------------
-# AuxiPDF (AuxiOffice) est le lecteur PDF.
-okular
 # AuxiFiles (AuxiNux Shell 0.3.12) est l'explorateur de fichiers, AuxiTerm
 # (0.3.23) le terminal (decision d'aporler, 0.5.0, 2026-10-27).
 dolphin

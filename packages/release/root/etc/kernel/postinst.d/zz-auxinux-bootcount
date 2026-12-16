@@ -1,0 +1,7 @@
+#!/bin/sh
+# AuxiNux OS 0.7.0: un noyau vient d'etre installe; si GRUB s'etait replie sur
+# un ancien noyau (auxinux-bootcount), on retente le plus recent.
+helper=/usr/lib/auxinux/auxinux-bootcount
+[ -x "${helper}" ] || exit 0
+"${helper}" clear >/dev/null 2>&1 || true
+exit 0

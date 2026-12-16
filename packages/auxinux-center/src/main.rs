@@ -15,6 +15,7 @@ mod features;
 mod health;
 mod kernel;
 mod model;
+mod permissions;
 mod progress;
 mod profile;
 mod recovery;

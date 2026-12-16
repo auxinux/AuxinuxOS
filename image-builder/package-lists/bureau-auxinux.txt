@@ -8,8 +8,9 @@
 # ne tirent ni plasma-workspace ni KWin (verifie par apt-get -s sur Debian 13).
 #
 # Regle d'aporler (meme jour): une application AuxiNux installee REMPLACE son
-# equivalent. AuxiPDF (AuxiOffice) -> plus d'Okular; AuxiText -> plus de Kate;
-# AuxiMail -> plus de Thunderbird propose.
+# equivalent. AuxiText -> plus de Kate. Depuis la 0.7.0 (2026-12-15), AuxiOffice
+# et AuxiMail ne sont plus dans l'image: Okular redevient le lecteur PDF,
+# LibreOffice (Flatpak) la suite bureautique, Thunderbird est de nouveau propose.
 #
 # Ce que ces paquets remplacaient de Plasma: voir retire-du-socle.txt (purge
 # sur un rootfs reutilise, refuse par check-rootfs.sh).
@@ -91,16 +92,8 @@ openssh-client
 libarchive-tools
 
 # --- Applications AuxiNux (depot AUXINUXOS/APPS) -------------------------------
-# AuxiOffice: AuxiWriter, AuxiSheet, AuxiPresent, AuxiDraw et AuxiPDF (lecteur
-# PDF par defaut).
-# auxioffice: voir applications-auxinux.txt (depot AuxiNux, installe apres le bootstrap).
 # AuxiText: editeur de texte brut et de programmation par defaut.
 # auxitext: voir applications-auxinux.txt (depot AuxiNux, installe apres le bootstrap).
-# AuxiMail: courrier (paquet auxi-mail).
-# auxi-mail: voir applications-auxinux.txt (depot AuxiNux, installe apres le bootstrap).
-# AuxiCorrect: correcteur et dictionnaire du francais pour AuxiOffice et
-# AuxiMail (dictionnaire SQLite d'environ 240 Mo).
-# auxicorrect: voir applications-auxinux.txt (depot AuxiNux, installe apres le bootstrap).
 # AuxiPak: catalogue d'applications multi-plateforme (installe par auxi).
 # auxipak: voir applications-auxinux.txt (depot AuxiNux, installe apres le bootstrap).
 
@@ -108,6 +101,9 @@ libarchive-tools
 # Dolphin et Konsole sont partis en 0.5.0 (retire-du-socle.txt): AuxiFiles et
 # AuxiTerm (AuxiNux Shell 0.3.12 et 0.3.23) les remplacent.
 ark
+# Okular: lecteur PDF par defaut depuis la 0.7.0 (AuxiPDF partait avec
+# AuxiOffice). Paquet okular de Debian: integre au bureau, sans runtime Flatpak.
+okular
 gwenview
 kcalc
 # Capture d'ecran: le paquet Debian s'appelle kde-spectacle, pas spectacle.

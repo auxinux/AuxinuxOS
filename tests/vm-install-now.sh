@@ -4,9 +4,9 @@
 # (redemarrage) -> SDDM -> bureau. Usage: vm-install-now.sh NOM ISO
 #
 # Choix: francais, en ligne, Toronto, clavier Francais (Canada), disque entier
-# SANS chiffrement, Firefox seul (+ Bottles, toujours installe; AuxiOffice
-# est dans l'image, il n'y a plus de question bureautique), profil
-# Bureautique sans suggestion, aucun outil de vie privee -- le plus court
+# SANS chiffrement, Brave Origin (le navigateur coche d'avance depuis la 0.7.0:
+# exerce l'activation du depot Brave et un DEB) + LibreOffice et Bottles,
+# toujours installes; profil Bureautique sans suggestion, aucun outil de vie privee -- le plus court
 # chemin qui exerce TOUTES les etapes du moteur.
 set -u
 name="$1"; iso="$2"
@@ -26,8 +26,8 @@ k ret; sleep 8; k ret; sleep 6; k ret; sleep 6; shot e2   # reseau, fuseau, clav
 k ret; sleep 4                                # disque (sans chiffrement)
 $V type "$name" "Marie Tremblay"; k tab; k tab; k tab
 $V type "$name" "Quebec2026"; k tab; $V type "$name" "Quebec2026"; k ret; sleep 4
-k ret; k down down down; k ret               # Firefox, pas de lecteur (AuxiOffice est inclus)
-k spc; k down; k spc; k ret                   # profil: aucune suggestion
+k ret; k down down down; k ret               # Brave Origin (defaut), pas de lecteur
+k spc; k down; k spc; k ret                   # profil: decoche Thunderbird et Numeriseur (Xournal++ l'est deja)
 for i in 1 2 3 4 5; do k spc; k down; done; k ret   # aucun outil de vie privee
 shot e3
 $V type "$name" "OUI"; k ret

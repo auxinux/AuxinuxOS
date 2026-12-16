@@ -27,7 +27,7 @@ else
 fi
 OUTPUT_DIR="${PROJECT_DIR}/image-builder/output"
 WORK_DIR="${AUXINUX_NORMAL_BUILD_DIR:-${DEFAULT_WORK_DIR}}"
-PROFILE="0.6.0-live"
+PROFILE="0.7.0-live"
 FORCE=0
 REUSE_ROOTFS=0
 
@@ -35,7 +35,7 @@ usage() {
   cat <<EOF
 usage: $0 [--work-dir PATH] [--force] [--reuse-rootfs]
 
-Builds AuxiNux OS 0.6.0 live ISO (architecture: ${ARCH}).
+Builds AuxiNux OS 0.7.0 live ISO (architecture: ${ARCH}).
 
 Defaults:
   arch     : ${ARCH} (host architecture, AUXINUX_ARCH to override)
@@ -70,10 +70,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Edition d'AuxiNux OS construite: 0.6.0+AAAAMMJJ[.N]. Fixee UNE fois ici et
+# Edition d'AuxiNux OS construite: 0.7.0+AAAAMMJJ[.N]. Fixee UNE fois ici et
 # exportee: le paquet auxinuxos-release (packages/build-debs.sh) la porte, l'ISO
 # l'enregistre dans /.disk/auxinux-release, et publish-iso.sh en tire le nom
-# publie. Une seconde ISO le meme jour: AUXINUX_RELEASE=0.6.0+AAAAMMJJ.2.
+# publie. Une seconde ISO le meme jour: AUXINUX_RELEASE=0.7.0+AAAAMMJJ.2.
 OS_VERSION="$(sed -n 's/^VERSION="\([^ "]*\).*/\1/p' "${PROJECT_DIR}/packages/release/root/usr/lib/os-release")"
 export AUXINUX_RELEASE="${AUXINUX_RELEASE:-${OS_VERSION}+$(date +%Y%m%d)}"
 echo "==> Edition: ${AUXINUX_RELEASE}"
@@ -145,7 +145,7 @@ purge_build_dir() {
 BUILD_DIR="${WORK_DIR}/${PROFILE}"
 ROOTFS_DIR="${BUILD_DIR}/rootfs"
 ISO_ROOT="${BUILD_DIR}/iso-root"
-OUTPUT_ISO="${OUTPUT_DIR}/auxinuxos-0.6.0-${ARCH}.iso"
+OUTPUT_ISO="${OUTPUT_DIR}/auxinuxos-0.7.0-${ARCH}.iso"
 
 if [[ "${FORCE}" -eq 1 && "${REUSE_ROOTFS}" -eq 1 ]]; then
   echo "--force and --reuse-rootfs cannot be used together" >&2
@@ -255,12 +255,23 @@ else
   sudo mmdebstrap \
     --architectures="${ARCH}" \
     --variant=apt \
+    --dpkgopt=force-unsafe-io \
     --components=main,contrib,non-free,non-free-firmware \
     --include="${BASE_PACKAGES}" \
     trixie \
     "${ROOTFS_DIR}" \
     https://dep.auxinux.ca/DEBIAN
 fi
+
+# dpkg sans fsync le temps de la construction (2026-12-15): un rootfs de
+# construction se refait au besoin, et sur un disque lent chaque fichier
+# synchronise coute cher (homedev: 340 Ko/s, des heures pour un rootfs).
+# C'est le reglage de Calamares (dpkg-unsafe-io) et de live-build. RETIRE
+# avant check-rootfs, qui le refuse: le systeme installe doit garder des
+# ecritures sures.
+DPKG_UNSAFE_IO="/etc/dpkg/dpkg.cfg.d/zz-auxinux-build-unsafe-io"
+sudo install -d -m 0755 "${ROOTFS_DIR}/etc/dpkg/dpkg.cfg.d"
+echo force-unsafe-io | sudo tee "${ROOTFS_DIR}${DPKG_UNSAFE_IO}" >/dev/null
 
 if [[ -x "${ROOTFS_DIR}/usr/bin/auxi" ]]; then
   echo "==> Temporarily enabling direct APT for build reuse"
@@ -614,7 +625,9 @@ mount_chroot_api_filesystems
 # auxinux-boot-arm.service et auxinux-boot-sentinel.service forment la
 # protection au demarrage (voir packages/boot-sentinel/README.md): la premiere
 # compte les demarrages, la seconde confirme qu'une session graphique s'est
-# reellement ouverte.
+# reellement ouverte. auxinux-bootcount.service (0.7.0, auxinuxos-release) fait
+# de meme pour GRUB: un noyau qui ne demarre pas du tout est remplace par le
+# dernier qui a marche.
 #
 # systemd-timesyncd: le paquet s'active lui-meme, mais un preset du chroot
 # pourrait l'en empecher -- et sans heure juste, plus aucun HTTPS.
@@ -623,6 +636,7 @@ mount_chroot_api_filesystems
 # demarrage, live compris, et non pas seulement « installe ».
 for unit in zramswap.service systemd-oomd.service fstrim.timer sddm.service \
             auxinux-boot-arm.service auxinux-boot-sentinel.service \
+            auxinux-bootcount.service \
             auxinux-profile.service systemd-timesyncd.service firewalld.service; do
   if ! sudo chroot "${ROOTFS_DIR}" systemctl enable "${unit}" >/dev/null 2>&1; then
     echo "AVERTISSEMENT: activation de ${unit} echouee." >&2
@@ -630,8 +644,17 @@ for unit in zramswap.service systemd-oomd.service fstrim.timer sddm.service \
 done
 cleanup_chroot_api_filesystems
 
+# APT direct ACTIF par defaut depuis la 0.7.0 (decision d'aporler,
+# 2026-12-15): chaque transaction dpkg pose deja un instantane (hook
+# 80auxinux-snapshot), et auxinuxos-release est protege (Protected: yes), ce qui
+# empeche apt de retirer le noyau, le Shell ou le centre. `auxi` reste la
+# commande recommandee (Flathub d'abord); `sudo auxi set apt=false` remet le
+# renvoi vers auxi.
 sudo install -d -m 0755 "${ROOTFS_DIR}/etc/auxinux"
-printf 'APT_ENABLED=0\n' | sudo tee "${ROOTFS_DIR}/etc/auxinux/apt.conf" >/dev/null
+printf 'APT_ENABLED=1\n' | sudo tee "${ROOTFS_DIR}/etc/auxinux/apt.conf" >/dev/null
+
+sudo rm -f "${ROOTFS_DIR}${DPKG_UNSAFE_IO}"
+sudo sync -f "${ROOTFS_DIR}/etc"
 
 # Verification AVANT la compression: chaque fonction annoncee a l'utilisateur
 # doit etre reellement presente dans l'image. C'est le controle le moins cher
@@ -723,12 +746,12 @@ cat >"${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
 set timeout=10
 set default=0
 
-menuentry "Installer AuxiNux OS 0.6.0 maintenant  /  Install AuxiNux OS 0.6.0 now" {
+menuentry "Installer AuxiNux OS 0.7.0 maintenant  /  Install AuxiNux OS 0.7.0 now" {
     linux /live/vmlinuz boot=live components username=auxinux hostname=auxinuxos-live pci=noaer pcie_aspm=off quiet splash loglevel=3 systemd.unit=multi-user.target auxinux.install=1
     initrd /live/initrd.img
 }
 
-menuentry "Essayer AuxiNux OS 0.6.0 (bureau live)  /  Try AuxiNux OS 0.6.0 (live desktop)" {
+menuentry "Essayer AuxiNux OS 0.7.0 (bureau live)  /  Try AuxiNux OS 0.7.0 (live desktop)" {
     linux /live/vmlinuz boot=live components username=auxinux hostname=auxinuxos-live pci=noaer pcie_aspm=off quiet splash loglevel=3
     initrd /live/initrd.img
 }
@@ -745,7 +768,7 @@ menuentry "Essayer, copie en memoire  /  Try, copy to RAM (toram)" {
 EOF
 
 cat >"${ISO_ROOT}/README.txt" <<'EOF'
-AuxiNux OS 0.6.0
+AuxiNux OS 0.7.0
 
 Live user: auxinux
 Live password: auxinux

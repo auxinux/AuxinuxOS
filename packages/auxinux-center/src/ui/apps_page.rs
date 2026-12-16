@@ -1,10 +1,12 @@
 //! Page APPLICATIONS: recherche, mise en avant, installation, desinstallation.
 //!
-//! Flatpak (Flathub) seulement, sauf si l'installation DEB est activee dans
-//! les Reglages (`auxi set deb=true`): une liste deroulante, sous les boutons
-//! de vue, bascule alors TOUTE la page entre Flatpak et DEB. Une fiche dit
-//! toujours le nom reellement vise: sur une fiche Flathub affichee en DEB,
-//! l'identifiant Flatpak et le nom du paquet different.
+//! Flatpak (Flathub) d'abord: c'est la source choisie a l'ouverture. Depuis
+//! la 0.7.0 (decision d'aporler, 2026-12-15), la liste deroulante sous les
+//! boutons de vue est TOUJOURS offerte et bascule toute la page sur DEB, sans
+//! passer par les Reglages: choisir DEB dans la liste est l'autorisation (le
+//! centre passe `--allow-deb` a auxi pour cette installation seulement). Une
+//! fiche dit toujours le nom reellement vise: sur une fiche Flathub affichee
+//! en DEB, l'identifiant Flatpak et le nom du paquet different.
 
 use cosmic::{iced, widget, Element};
 
@@ -12,7 +14,7 @@ use crate::model::AppEntry;
 use crate::ui::{widgets, App, AppsView, Loading, Message, APPS_SOURCES};
 
 /// Libelles de la liste deroulante, dans l'ordre de APPS_SOURCES.
-const SOURCE_LABELS: &[&str] = &["Flatpak (Flathub)", "DEB (AuxiNux)"];
+const SOURCE_LABELS: &[&str] = &["Flatpak (Flathub, recommandé)", "DEB (Debian et AuxiNux)"];
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let search = widget::search_input("Rechercher une application…", &app.query)
@@ -21,12 +23,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .width(iced::Length::Fill);
 
     let kernel_view = app.apps_view == AppsView::Kernel;
+    let permissions_view = app.apps_view == AppsView::Permissions;
     let mut buttons: Vec<Element<Message>> = vec![
         widget::button::standard("Suggestions")
             .on_press(Message::ShowFeatured)
             .into(),
         widget::button::standard("Installées")
             .on_press(Message::ShowInstalled)
+            .into(),
+        widget::button::standard("Permissions")
+            .on_press(Message::ShowPermissions)
             .into(),
         widget::button::standard("Noyau")
             .on_press(Message::ShowKernel)
@@ -45,20 +51,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Applications",
         if kernel_view {
             "Noyaux AuxiNux: le noyau actif, les autres versions, les noyaux en essai"
-        } else if app.deb_apps {
-            "Flatpak par défaut; paquets DEB au choix dans la liste"
+        } else if permissions_view {
+            "Ce que chaque application Flatpak a le droit de faire"
         } else {
-            "Applications Flatpak (Flathub)"
+            "Flatpak (Flathub) par défaut; paquets DEB au choix dans la liste"
         },
         buttons,
     );
 
-    // Vue Noyau: ni recherche ni source Flatpak/DEB, qui n'ont pas de sens ici.
-    if kernel_view {
+    // Vues Noyau et Permissions: ni recherche ni source Flatpak/DEB, qui
+    // n'ont pas de sens ici.
+    if kernel_view || permissions_view {
         return widget::Column::new()
             .spacing(16)
             .push(header)
-            .push(super::kernel_view::view(app))
+            .push(if kernel_view {
+                super::kernel_view::view(app)
+            } else {
+                super::permissions_view::view(app)
+            })
             .into();
     }
 
@@ -67,7 +78,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             match app.apps_view {
                 AppsView::Search(_) => "Recherche en cours…",
                 AppsView::Installed => "Lecture des applications installées…",
-                AppsView::Featured | AppsView::Kernel => "Chargement des suggestions…",
+                AppsView::Featured | AppsView::Kernel | AppsView::Permissions => {
+                    "Chargement des suggestions…"
+                }
             },
             widgets::stage_or_start(&app.apps_stage),
         ),
@@ -99,20 +112,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
     };
 
-    let mut page = widget::Column::new().spacing(16).push(header);
-    // La liste deroulante n'existe que si l'installation DEB est activee:
-    // sinon il n'y a rien a choisir.
-    if app.deb_apps {
-        let selected = APPS_SOURCES.iter().position(|s| *s == app.apps_source());
-        page = page.push(
-            widget::Row::new()
-                .spacing(8)
-                .align_y(iced::Alignment::Center)
+    let selected = APPS_SOURCES.iter().position(|s| *s == app.apps_source());
+    let mut source_row = widget::Row::new()
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+    // En DEB, dire ce que l'on quitte: ni isolation, versions de Debian stable.
+    if app.apps_source() != APPS_SOURCES[0] {
+        source_row = source_row.push(widget::text::caption(
+            "Paquets DEB: non isolés du système, versions de Debian stable.              Un point de restauration est créé avant chaque installation.",
+        ));
+    }
+    let page = widget::Column::new()
+        .spacing(16)
+        .push(header)
+        .push(
+            source_row
                 .push(widget::Space::new().width(iced::Length::Fill))
                 .push(widget::text::body("Source"))
                 .push(widget::dropdown(SOURCE_LABELS, selected, Message::AppsSource)),
         );
-    }
     page.push(search).push(body).into()
 }
 

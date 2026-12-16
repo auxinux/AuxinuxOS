@@ -9,17 +9,18 @@
 //! suggerees, outils de vie privee. Il se relance a tout moment depuis le
 //! centre de controle.
 //!
-//! La bureautique n'est plus une question (2026-10-04): AuxiOffice (AuxiNux
-//! Office avant la 0.3.0) est inclus dans l'image. LibreOffice reste installable depuis la page
-//! Applications.
+//! La bureautique n'est pas une question: depuis la 0.7.0 (decision
+//! d'aporler, 2026-12-15), LibreOffice en Flatpak est installe pour tout le
+//! monde, comme Bottles. Il remplace AuxiOffice, qui etait dans l'image.
 //!
-//! Flatpak d'abord (arbitrage du meme jour): versions recentes, isolees,
-//! desinstallables sans toucher au systeme. Brave a longtemps ete l'exception,
-//! en DEB depuis son depot; depuis le 2026-10-29 (decision d'aporler) il vient
-//! lui aussi de Flathub, ou il est publie et verifie par Brave Software
-//! (com.brave.Browser, x86_64 et aarch64). La politique de confidentialite
-//! geree de /etc/brave/policies/managed s'applique toujours: le Flatpak lit
-//! les politiques de l'hote (permission host-etc).
+//! Flatpak d'abord (arbitrage du 2026-10-02): versions recentes, isolees,
+//! desinstallables sans toucher au systeme. Une exception, voulue: Brave
+//! Origin, le navigateur coche d'avance depuis la 0.7.0. Brave ne le publie
+//! PAS sur Flathub (la demande com.brave.Origin y attend son accord); il vient
+//! donc du depot officiel de Brave, en DEB. Ce depot n'est active qu'a ce
+//! moment-la (auxinux-assistant-apply --brave-origin). Brave Origin lit la
+//! politique de confidentialite geree de /etc/brave/policies/managed, comme
+//! Brave. Brave lui-meme reste propose, en Flatpak (com.brave.Browser).
 //!
 //! Ce module ne depend pas de l'interface: le catalogue, le plan
 //! d'installation et la regle du premier demarrage sont testes par
@@ -35,6 +36,9 @@ pub const APPLY_HELPER: &str = "/usr/libexec/auxinux/auxinux-assistant-apply";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Flatpak,
+    /// Brave Origin: depot officiel de Brave (DEB), active a la demande par
+    /// l'assistant.
+    BraveOrigin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,15 +53,30 @@ const fn flatpak(id: &'static str, name: &'static str, summary: &'static str) ->
     App { id, name, summary, source: Source::Flatpak }
 }
 
-/// Installee pour TOUT LE MONDE, quels que soient les choix: Bottles fait
-/// tourner les applications Windows, chacune dans son espace, avec Proton-GE
-/// et DXVK (decision d'aporler: « Wine et la couche Proton sont installes peu
-/// importe »). Wine lui-meme est dans l'image (couche-windows.txt).
-pub const TOUJOURS: [App; 1] = [flatpak(
-    "com.usebottles.bottles",
-    "Bottles",
-    "Applications Windows, chacune dans son espace isolé (Proton, DXVK)",
-)];
+/// LibreOffice, la suite bureautique d'AuxiNux OS depuis la 0.7.0 (Flathub,
+/// x86_64 et aarch64).
+pub const LIBREOFFICE: App = flatpak(
+    "org.libreoffice.LibreOffice",
+    "LibreOffice",
+    "Suite bureautique: textes, tableurs, présentations",
+);
+
+/// Installees pour TOUT LE MONDE, quels que soient les choix: LibreOffice
+/// (0.7.0), et Bottles, qui fait tourner les applications Windows, chacune
+/// dans son espace, avec Proton-GE et DXVK (decision d'aporler: « Wine et la
+/// couche Proton sont installes peu importe »). Wine lui-meme est dans l'image
+/// (couche-windows.txt).
+pub const TOUJOURS: [App; 2] = [
+    LIBREOFFICE,
+    flatpak(
+        "com.usebottles.bottles",
+        "Bottles",
+        "Applications Windows, chacune dans son espace isolé (Proton, DXVK)",
+    ),
+];
+
+/// Sans couche Windows: LibreOffice seul.
+const TOUJOURS_SANS_WINDOWS: [App; 1] = [LIBREOFFICE];
 
 /// La couche Windows (Wine, Bottles, Proton, et donc les jeux Steam) n'existe
 /// que sur x86_64. Sur l'Edition ARM (aarch64), Bottles n'est pas impose et le
@@ -77,11 +96,18 @@ pub fn toujours_pour(arch: &str) -> &'static [App] {
     if couche_windows_pour(arch) {
         &TOUJOURS
     } else {
-        &[]
+        &TOUJOURS_SANS_WINDOWS
     }
 }
 
-pub const NAVIGATEURS: [App; 5] = [
+/// Brave Origin en tete: c'est le navigateur coche d'avance (0.7.0).
+pub const NAVIGATEURS: [App; 6] = [
+    App {
+        id: "brave-origin",
+        name: "Brave Origin",
+        summary: "Brave épuré, sans portefeuille ni récompenses; télémétrie coupée par AuxiNux",
+        source: Source::BraveOrigin,
+    },
     flatpak("org.mozilla.firefox", "Firefox", "Navigateur libre de la fondation Mozilla"),
     flatpak(
         "com.brave.Browser",
@@ -168,10 +194,10 @@ impl Profil {
     /// engage le projet a ce que son installation soit un acte explicite --
     /// « jamais une case pre-cochee ».
     pub fn suggestions(self) -> &'static [(App, bool)] {
-        // Thunderbird n'est plus propose: AuxiMail est dans l'image (regle
-        // d'aporler, 2026-10-23: une application AuxiNux installee remplace
-        // son equivalent).
-        const BUREAUTIQUE: [(App, bool); 2] = [
+        // Thunderbird revient en 0.7.0: AuxiMail n'est plus dans l'image.
+        // Coche, comme ce que l'image fournissait pour cet usage.
+        const BUREAUTIQUE: [(App, bool); 3] = [
+            (flatpak("org.mozilla.Thunderbird", "Thunderbird", "Courrier, agenda et contacts"), true),
             (flatpak("org.gnome.SimpleScan", "Numériseur", "Numériser des documents"), true),
             (flatpak("com.github.xournalpp.xournalpp", "Xournal++", "Annoter des PDF, prendre des notes"), false),
         ];
@@ -212,8 +238,8 @@ pub struct Selection {
 }
 
 impl Default for Selection {
-    /// Les valeurs proposees d'avance. Firefox parce qu'il faut un navigateur
-    /// et que c'est le choix le plus neutre; VLC parce que c'est le lecteur
+    /// Les valeurs proposees d'avance. Brave Origin (decision d'aporler,
+    /// 2026-12-15; Firefox avant la 0.7.0); VLC parce que c'est le lecteur
     /// recommande; les outils de vie privee coches, comme convenu. Tout se
     /// decoche.
     fn default() -> Self {
@@ -286,6 +312,7 @@ impl Selection {
         let mut args = Vec::new();
         for app in self.applications() {
             match app.source {
+                Source::BraveOrigin => args.push("--brave-origin".into()),
                 Source::Flatpak => {
                     args.push("--flatpak".into());
                     args.push(app.id.into());
@@ -301,6 +328,13 @@ impl App {
     /// apparait une fois installee.
     pub fn desktop_file(&self) -> (String, std::path::PathBuf) {
         match self.source {
+            // brave-origin.desktop, et non com.brave.Origin.desktop (NoDisplay,
+            // pour les portails): c'est l'entree que Brave garde pour le
+            // navigateur par defaut.
+            Source::BraveOrigin => (
+                "brave-origin.desktop".into(),
+                "/usr/share/applications/brave-origin.desktop".into(),
+            ),
             Source::Flatpak => {
                 let name = format!("{}.desktop", self.id);
                 let path = std::path::Path::new("/var/lib/flatpak/exports/share/applications").join(&name);
@@ -435,7 +469,9 @@ mod tests {
         let sel = Selection::default();
         let ids = ids(&sel);
         for expected in [
-            "org.mozilla.firefox",
+            "brave-origin",
+            "org.libreoffice.LibreOffice",
+            "org.mozilla.Thunderbird",
             "org.videolan.VLC",
             "org.keepassxc.KeePassXC",
             "com.usebottles.bottles",
@@ -444,10 +480,8 @@ mod tests {
         }
         // Proposee mais decochee.
         assert!(!ids.contains(&"com.github.xournalpp.xournalpp"));
-        // AuxiOffice et AuxiMail sont dans l'image: ni suite bureautique ni
-        // courrielleur a installer.
-        assert!(!ids.contains(&"org.libreoffice.LibreOffice"));
-        assert!(!ids.contains(&"org.mozilla.Thunderbird"));
+        // Un seul navigateur: Brave Origin, pas Firefox.
+        assert!(!ids.contains(&"org.mozilla.firefox"));
     }
 
     #[test]
@@ -458,8 +492,9 @@ mod tests {
         sel.lecteur = None;
         sel.suggestions = vec![false; sel.suggestions.len()];
         sel.vie_privee = vec![false; VIE_PRIVEE.len()];
-        assert!(sel.applications_pour("aarch64").is_empty());
-        assert_eq!(ids(&sel), vec!["com.usebottles.bottles"]);
+        let arm: Vec<_> = sel.applications_pour("aarch64").iter().map(|a| a.id).collect();
+        assert_eq!(arm, vec!["org.libreoffice.LibreOffice"]);
+        assert_eq!(ids(&sel), vec!["org.libreoffice.LibreOffice", "com.usebottles.bottles"]);
         assert!(!couche_windows_pour("aarch64"));
         assert!(couche_windows_pour("x86_64"));
         assert_eq!(Profil::proposes_pour("aarch64"), &[Profil::Bureautique, Profil::Multimedia]);
@@ -468,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn bottles_is_installed_even_when_everything_is_declined() {
+    fn libreoffice_and_bottles_are_installed_even_when_everything_is_declined() {
         let sel = Selection {
             navigateur: None,
             lecteur: None,
@@ -476,18 +511,30 @@ mod tests {
             suggestions: vec![false; 3],
             vie_privee: vec![false; VIE_PRIVEE.len()],
         };
-        assert_eq!(ids(&sel), vec!["com.usebottles.bottles"]);
+        assert_eq!(ids(&sel), vec!["org.libreoffice.LibreOffice", "com.usebottles.bottles"]);
     }
 
     #[test]
-    fn brave_comes_from_flathub_not_its_deb_repository() {
+    fn brave_origin_is_the_default_and_comes_from_brave_repository() {
+        let sel = Selection::default();
+        assert_eq!(NAVIGATEURS[sel.navigateur.unwrap()].name, "Brave Origin");
+        let args = sel.helper_args();
+        // Une option sans valeur: le helper active le depot et installe le
+        // paquet brave-origin lui-meme (aucun nom de paquet ne vient de
+        // l'interface).
+        assert_eq!(args.iter().filter(|a| *a == "--brave-origin").count(), 1);
+        assert!(!args.iter().any(|a| a == "brave-origin"));
+        assert!(!args.iter().any(|a| a == "org.mozilla.firefox" || a == "com.brave.Browser"));
+    }
+
+    #[test]
+    fn brave_stays_available_from_flathub() {
         let mut sel = Selection::default();
         sel.navigateur = NAVIGATEURS.iter().position(|a| a.name == "Brave");
         let args = sel.helper_args();
         let i = args.iter().position(|a| a == "com.brave.Browser").expect("Brave absent");
         assert_eq!(args[i - 1], "--flatpak");
-        assert!(!args.iter().any(|a| a == "--brave" || a == "brave-browser"));
-        assert!(!args.iter().any(|a| a == "org.mozilla.firefox"));
+        assert!(!args.iter().any(|a| a == "--brave-origin"));
     }
 
     #[test]
@@ -496,11 +543,13 @@ mod tests {
         sel.set_profil(Profil::Jeu);
         // Steam decoche d'avance (docs/privacy-stance.md), Heroic coche.
         assert_eq!(sel.suggestions, vec![false, true, false, false]);
+        assert!(sel.helper_args().contains(&"org.libreoffice.LibreOffice".to_string()));
         let args = sel.helper_args();
         assert_eq!(&args[..2], &["--profil".to_string(), "gaming".to_string()]);
         assert!(!args.contains(&"com.valvesoftware.Steam".to_string()));
         sel.suggestions[0] = true;
         assert!(sel.helper_args().contains(&"com.valvesoftware.Steam".to_string()));
+        // Thunderbird est une suggestion du profil Bureautique seulement.
         assert!(!args.contains(&"org.mozilla.Thunderbird".to_string()));
     }
 
@@ -537,10 +586,16 @@ mod tests {
     }
 
     #[test]
-    fn browser_launchers_are_where_flatpak_puts_them() {
-        let (name, path) = NAVIGATEURS[0].desktop_file();
+    fn browser_launchers_are_where_flatpak_and_brave_put_them() {
+        let firefox = NAVIGATEURS.iter().find(|a| a.name == "Firefox").unwrap();
+        let (name, path) = firefox.desktop_file();
         assert_eq!(name, "org.mozilla.firefox.desktop");
         assert!(path.starts_with("/var/lib/flatpak/exports/share/applications"));
+        let origin = NAVIGATEURS.iter().find(|a| a.source == Source::BraveOrigin).unwrap();
+        assert_eq!(
+            origin.desktop_file(),
+            ("brave-origin.desktop".to_string(), "/usr/share/applications/brave-origin.desktop".into())
+        );
         let brave = NAVIGATEURS.iter().find(|a| a.name == "Brave").unwrap();
         assert_eq!(brave.desktop_file().0, "com.brave.Browser.desktop");
     }
@@ -567,13 +622,13 @@ mod tests {
     #[test]
     fn bilan_echec_partiel_juge_chaque_application() {
         let sel = Selection::default();
-        // Firefox et non Bottles: le cas doit valoir aussi sur l'Edition ARM,
+        // VLC et non Bottles: le cas doit valoir aussi sur l'Edition ARM,
         // ou Bottles n'est pas dans la selection.
-        let result = ActionResult::err("flatpak: erreur réseau\nÉchec pour: org.mozilla.firefox");
-        let b = bilan(&sel, &result, |app| app.name != "Firefox");
+        let result = ActionResult::err("flatpak: erreur réseau\nÉchec pour: org.videolan.VLC");
+        let b = bilan(&sel, &result, |app| app.name != "VLC");
         assert!(!b.ok);
-        assert_eq!(b.echecs, vec!["Firefox"]);
-        assert!(!b.installees.contains(&"Firefox"));
+        assert_eq!(b.echecs, vec!["VLC"]);
+        assert!(!b.installees.contains(&"VLC"));
         assert!(!b.profil_echoue);
     }
 

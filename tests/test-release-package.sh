@@ -35,13 +35,13 @@ build() {
 }
 
 echo "== 1. Edition du jour, seconde ISO du meme jour =="
-build "0.6.0+20261009.2" "${WORK}/out"
+build "0.7.0+20261009.2" "${WORK}/out"
 check "construit" "$?" "0"
-DEB="${WORK}/out/auxinuxos-release_0.6.0+20261009.2_amd64.deb"
+DEB="${WORK}/out/auxinuxos-release_0.7.0+20261009.2_amd64.deb"
 check "paquet d'edition present" "$([[ -f ${DEB} ]] && echo oui)" "oui"
 field() { dpkg-deb -f "${DEB}" "$1"; }
-check "version" "$(field Version)" "0.6.0+20261009.2"
-check "resume lisible" "$(field Description | head -n1)" "AuxiNux OS 0.6.0, édition du 2026-10-09 (2)"
+check "version" "$(field Version)" "0.7.0+20261009.2"
+check "resume lisible" "$(field Description | head -n1)" "AuxiNux OS 0.7.0, édition du 2026-10-09 (2)"
 check "nouveautes = description longue" \
   "$(dpkg-deb -f "${DEB}" Description | tail -n +2 | grep -c 'Programmes Windows')" "1"
 check "tire auxi et le centre de la livraison" \
@@ -53,9 +53,35 @@ check "os-release dit toujours AuxiNux OS" \
   "$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/lib/os-release | grep -c '^PRETTY_NAME="AuxiNux OS ')" "1"
 check "os-release nomme la variante pour AuxiPak" \
   "$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/lib/os-release | grep -c '^VARIANT_ID=auxinuxos$')" "1"
-for dep in "auxinux-shell (>= 0.3.33)" auxioffice auxitext "auxipak (>= 1.0.11)" plymouth; do
+for dep in "auxinux-shell (>= 0.3.33)" auxitext "auxipak (>= 1.0.11)" plymouth; do
   check "tire ${dep}" "$(field Depends | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${dep}")" "1"
 done
+# 0.7.0: AuxiOffice, AuxiCorrect et AuxiMail ne sont plus exiges, seulement
+# SUGGERES (autoremove ne les retire pas des machines qui les ont gardes).
+for app in auxioffice auxicorrect auxi-mail; do
+  check "n'exige plus ${app}" "$(field Depends | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${app}")" "0"
+  check "suggere ${app}" "$(field Suggests | tr ',' '\n' | sed 's/^ *//' | grep -cxF "${app}")" "1"
+done
+
+echo "== 1 quinquies. Paquet protege (0.7.0, apt direct actif) =="
+check "Protected: yes" "$(field Protected)" "yes"
+check "postinst: apt direct active une fois en passant a 0.7.0" \
+  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c "grep -qx 'APT_ENABLED=0'")" "1"
+check "postinst: repli de GRUB (auxinux-bootcount) active" \
+  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c 'systemctl enable auxinux-bootcount.service')" "1"
+check "repli de GRUB: script GRUB, service et hook dans le paquet" \
+  "$(dpkg-deb -c "${DEB}" | grep -cE '\./(etc/grub.d/09_auxinux_bootcount|usr/lib/systemd/system/auxinux-bootcount.service|etc/kernel/postinst.d/zz-auxinux-bootcount|usr/lib/auxinux/auxinux-bootcount|etc/default/grub.d/51-auxinux-panic.cfg)$')" "5"
+check "script GRUB executable dans le paquet" \
+  "$(dpkg-deb -c "${DEB}" | awk '$NF=="./etc/grub.d/09_auxinux_bootcount"{print $1}')" "-rwxr-xr-x"
+
+echo "== 1 quater. Cle du depot Brave pour Brave Origin (0.7.0) =="
+# Empreinte de brave.com/linux (brave-browser-archive-keyring.gpg), deja
+# verifiee par configure-apt-sources.sh jusqu'a la 0.5.0.
+check "cle Brave livree, empreinte attendue" \
+  "$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/share/keyrings/auxinux-brave-archive-keyring.gpg | sha256sum | cut -d' ' -f1)" \
+  "c85e85aa3d1783ffaa649ee8dbbc22af7f87192d304602d37e3018226b394788"
+check "cle Brave: pas un conffile" "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./conffiles | grep -c keyrings)" "0"
+check "aucun depot Brave livre" "$(dpkg-deb -c "${DEB}" | grep -c 'sources.list.d/brave')" "0"
 
 echo "== 1 ter. Socle du bureau pour auxi check/repair (2026-10-26) =="
 SOCLE="$(dpkg-deb --fsys-tarfile "${DEB}" | tar -xO ./usr/share/auxinuxos/socle-bureau.list)"
@@ -107,10 +133,17 @@ check "postinst: coupe le hook apt de snapper (doublons)" \
 # Le postinst lui-meme, sur une copie de /etc/default/snapper.
 mkdir -p "${WORK}/fakeroot/etc/default"
 printf 'SNAPPER_CONFIGS="root"\nDISABLE_APT_SNAPSHOT="no"\n' > "${WORK}/fakeroot/etc/default/snapper"
-sed "s|/etc/default/snapper|${WORK}/fakeroot/etc/default/snapper|g; s|systemctl|true|" <<<"${postinst}" > "${WORK}/postinst"
+mkdir -p "${WORK}/fakeroot/etc/auxinux"
+sed "s|/etc/default/snapper|${WORK}/fakeroot/etc/default/snapper|g; s|/etc/auxinux/apt.conf|${WORK}/fakeroot/etc/auxinux/apt.conf|g; s|systemctl|true|" <<<"${postinst}" > "${WORK}/postinst"
+printf 'APT_ENABLED=0\n' >"${WORK}/fakeroot/etc/auxinux/apt.conf"
 sh "${WORK}/postinst" configure
 check "postinst: DISABLE_APT_SNAPSHOT passe a yes" "$(grep -c '^DISABLE_APT_SNAPSHOT="yes"$' "${WORK}/fakeroot/etc/default/snapper")" "1"
 check "postinst: le reste intact" "$(grep -c '^SNAPPER_CONFIGS="root"$' "${WORK}/fakeroot/etc/default/snapper")" "1"
+check "postinst: 1re installation, apt.conf intact" "$(cat "${WORK}/fakeroot/etc/auxinux/apt.conf")" "APT_ENABLED=0"
+sh "${WORK}/postinst" configure 0.7.0+20261215
+check "postinst: depuis 0.7.0, apt=false respecte" "$(cat "${WORK}/fakeroot/etc/auxinux/apt.conf")" "APT_ENABLED=0"
+sh "${WORK}/postinst" configure 0.6.0+20261112
+check "postinst: depuis 0.6.0, apt direct active" "$(cat "${WORK}/fakeroot/etc/auxinux/apt.conf")" "APT_ENABLED=1"
 
 echo "== 3. Kiorc quitte le paquet du centre =="
 CDEB="${WORK}/out/auxinux-center_${VERSION}_amd64.deb"
@@ -149,25 +182,27 @@ check "agent: tire le helper du centre" \
 
 echo "== 3 bis. Edition par architecture (Edition ARM, 2026-10-25) =="
 check "paquet d'edition amd64 (plus « all »)" "$(dpkg-deb -f "${DEB}" Architecture)" "amd64"
-AUXINUX_ARCH=arm64 AUXINUX_STRIP=0 AUXINUX_CENTER_BIN="${WORK}/center" AUXINUX_RELEASE="0.6.0+20261009.2" \
+AUXINUX_ARCH=arm64 AUXINUX_STRIP=0 AUXINUX_CENTER_BIN="${WORK}/center" AUXINUX_RELEASE="0.7.0+20261009.2" \
   "${ROOT}/packages/build-debs.sh" --out "${WORK}/arm" >/dev/null 2>"${WORK}/err"
-ADEB="${WORK}/arm/auxinuxos-release_0.6.0+20261009.2_arm64.deb"
+ADEB="${WORK}/arm/auxinuxos-release_0.7.0+20261009.2_arm64.deb"
 check "paquet d'edition arm64 construit" "$([[ -f ${ADEB} ]] && echo oui)" "oui"
 check "architecture arm64" "$(dpkg-deb -f "${ADEB}" Architecture)" "arm64"
 check "arm64: aucune recommandation Virtua (amd64 seulement)" "$(dpkg-deb -f "${ADEB}" Recommends)" ""
 check "arm64: pas de source Virtua" "$(dpkg-deb -c "${ADEB}" | grep -c virtua.sources)" "0"
 check "arm64: control sans ligne vide" "$(dpkg-deb --ctrl-tarfile "${ADEB}" | tar -xO ./control | grep -c '^$')" "0"
-# 2026-10-26: AuxiOffice, AuxiText, AuxiCorrect et AuxiPak publies en arm64;
-# AuxiMail pas encore.
-check "arm64: tire AuxiOffice, AuxiText, AuxiCorrect, AuxiPak" \
-  "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -cE 'auxioffice|auxitext|auxicorrect|auxipak')" "4"
+# 0.7.0: AuxiText et AuxiPak exiges; AuxiOffice et AuxiCorrect suggeres;
+# AuxiMail (absent en arm64) ni l'un ni l'autre.
+check "arm64: tire AuxiText et AuxiPak" \
+  "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -cE 'auxitext|auxipak')" "2"
+check "arm64: suggere AuxiOffice et AuxiCorrect" \
+  "$(dpkg-deb -f "${ADEB}" Suggests | tr ',' '\n' | grep -cE 'auxioffice|auxicorrect')" "2"
 check "arm64: pas d'AuxiMail (absent en arm64)" \
-  "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -c 'auxi-mail')" "0"
+  "$(dpkg-deb -f "${ADEB}" Depends Suggests | tr ',' '\n' | grep -c 'auxi-mail')" "0"
 check "arm64: noyau, Shell et Plymouth tires" \
   "$(dpkg-deb -f "${ADEB}" Depends | tr ',' '\n' | grep -cE 'kernel-auxinuxos|auxinux-shell|plymouth')" "3"
 
 echo "== 4. Editions refusees =="
-for bad in "0.5.1+20261009" "0.6.0" "0.6.0+2026109" "0.6.0+20261009-2"; do
+for bad in "0.6.0+20261009" "0.7.0" "0.7.0+2026109" "0.7.0+20261009-2"; do
   build "${bad}" "${WORK}/bad"
   check "« ${bad} » refusee" "$?" "65"
 done

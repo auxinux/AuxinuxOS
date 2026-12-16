@@ -25,6 +25,7 @@ mod assistant_page;
 mod features_page;
 mod health_page;
 mod kernel_view;
+mod permissions_view;
 mod operation;
 mod recovery_page;
 mod settings_page;
@@ -87,6 +88,8 @@ pub enum AppsView {
     Search(String),
     /// Noyaux AuxiNux (voir kernel_view.rs).
     Kernel,
+    /// Permissions des applications Flatpak (0.7.0, voir permissions_view.rs).
+    Permissions,
 }
 
 /// Etat de chargement d'une section. Distinguer « en cours » de « vide »
@@ -130,6 +133,11 @@ pub enum Message {
     Remove(usize),
 
     // Noyaux (vue Noyau de la page Applications)
+    ShowPermissions,
+    PermissionsLoaded(Result<Vec<crate::permissions::AppPerms>, String>),
+    /// (application, index dans PERMISSIONS, accordee)
+    PermissionSet(String, usize, bool),
+    PermissionsReset(String),
     ShowKernel,
     KernelLoaded(Result<crate::kernel::KernelState, String>),
     KernelInstall(String),
@@ -171,6 +179,10 @@ pub enum Message {
     ConfirmRollback(Option<u32>),
     ToggleAllSnapshots,
     Rollback(u32),
+    /// Suppression d'un point (0.7.0): confirmation sur la fiche, puis
+    /// `auxi snapshots delete`.
+    ConfirmDeleteSnapshot(Option<u32>),
+    DeleteSnapshot(u32),
 
     // Sources
     RefreshSources,
@@ -252,6 +264,7 @@ pub struct App {
 
     // Noyaux
     kernel: Loading<Result<crate::kernel::KernelState, String>>,
+    permissions: Loading<Result<Vec<crate::permissions::AppPerms>, String>>,
     pending_kernel_remove: Option<String>,
 
     // Mises a jour
@@ -273,6 +286,7 @@ pub struct App {
     snapshot_description: String,
     /// Instantane dont la restauration attend confirmation.
     pending_rollback: Option<u32>,
+    pending_delete: Option<u32>,
     /// Montrer tous les points, et non les plus recents seulement.
     recovery_show_all: bool,
 
@@ -319,10 +333,11 @@ pub struct App {
 }
 
 impl App {
-    /// Source affichee par la page Applications: Flathub, sauf si
-    /// l'installation DEB est activee ET choisie dans la liste deroulante.
+    /// Source affichee par la page Applications: Flathub, sauf si DEB est
+    /// choisi dans la liste deroulante (toujours offerte depuis la 0.7.0). A
+    /// chaque ouverture du centre, on repart de Flathub.
     pub fn apps_source(&self) -> &str {
-        if self.deb_apps && self.apps_source == SOURCE_DEB {
+        if self.apps_source == SOURCE_DEB {
             SOURCE_DEB
         } else {
             SOURCE_FLATHUB
@@ -379,6 +394,9 @@ impl App {
         if self.apps_view == AppsView::Kernel {
             return self.load_kernel();
         }
+        if self.apps_view == AppsView::Permissions {
+            return self.load_permissions();
+        }
         self.apps = Loading::Busy;
         self.apps_stage.clear();
         self.apps_generation += 1;
@@ -392,8 +410,14 @@ impl App {
             AppsView::Search(q) => {
                 staged(move |on_stage| crate::apps::search_with(&q, on_stage), stage, done)
             }
-            AppsView::Kernel => unreachable!("traite plus haut"),
+            AppsView::Kernel | AppsView::Permissions => unreachable!("traite plus haut"),
         }
+    }
+
+    fn load_permissions(&mut self) -> Task<Message> {
+        self.permissions = Loading::Busy;
+        self.start();
+        background(crate::permissions::list, Message::PermissionsLoaded)
     }
 
     fn load_kernel(&mut self) -> Task<Message> {
@@ -540,6 +564,7 @@ impl Application for App {
             apps_generation: 0,
             apps_source: SOURCE_FLATHUB.to_string(),
             kernel: Loading::Idle,
+            permissions: Loading::Idle,
             pending_kernel_remove: None,
             updates: Loading::Idle,
             updates_stage: String::new(),
@@ -552,6 +577,7 @@ impl Application for App {
             recovery: Loading::Idle,
             snapshot_description: String::new(),
             pending_rollback: None,
+            pending_delete: None,
             recovery_show_all: false,
             apt_sources: Loading::Idle,
             presets: Vec::new(),
@@ -629,6 +655,11 @@ impl Application for App {
                         && matches!(self.kernel, Loading::Idle) =>
                     {
                         self.load_kernel()
+                    }
+                    Page::Apps if self.apps_view == AppsView::Permissions
+                        && matches!(self.permissions, Loading::Idle) =>
+                    {
+                        self.load_permissions()
                     }
                     Page::Apps if matches!(self.apps, Loading::Idle) => self.load_apps_featured(),
                     Page::Updates if matches!(self.updates, Loading::Idle) => self.load_updates(),
@@ -719,6 +750,28 @@ impl Application for App {
                 }
                 None => Task::none(),
             },
+
+            // --- Permissions Flatpak ---
+            Message::ShowPermissions => {
+                self.query.clear();
+                self.apps_view = AppsView::Permissions;
+                self.reload_apps()
+            }
+            Message::PermissionsLoaded(list) => {
+                self.finish();
+                self.permissions = Loading::Ready(list);
+                Task::none()
+            }
+            // Surcharges PAR UTILISATEUR: ni invite polkit, ni operation
+            // longue; Done recharge la vue avec l'etat reel.
+            Message::PermissionSet(app_id, perm, allow) => {
+                self.start();
+                background(move || crate::permissions::set(&app_id, perm, allow), Message::Done)
+            }
+            Message::PermissionsReset(app_id) => {
+                self.start();
+                background(move || crate::permissions::reset(&app_id), Message::Done)
+            }
 
             // --- Noyaux ---
             Message::ShowKernel => {
@@ -861,6 +914,7 @@ impl Application for App {
             Message::ConfirmRollback(number) => {
                 // Une restauration ne doit jamais partir d'un seul clic: elle
                 // remplace la racine du systeme.
+                self.pending_delete = None;
                 self.pending_rollback = number;
                 Task::none()
             }
@@ -872,6 +926,17 @@ impl Application for App {
                 self.pending_rollback = None;
                 self.start();
                 background(move || crate::recovery::rollback(number), Message::Done)
+            }
+            Message::ConfirmDeleteSnapshot(number) => {
+                // Une seule question ouverte a la fois sur la page.
+                self.pending_rollback = None;
+                self.pending_delete = number;
+                Task::none()
+            }
+            Message::DeleteSnapshot(number) => {
+                self.pending_delete = None;
+                self.start();
+                background(move || crate::recovery::delete_snapshot(number), Message::Done)
             }
 
             // --- Sources ---

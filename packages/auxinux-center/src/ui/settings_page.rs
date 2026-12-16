@@ -22,10 +22,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .spacing(8)
             .push(widget::text::heading("Commandes APT directes"))
             .push(widget::text::caption(
-                "Par défaut, « apt » et « apt-get » renvoient vers « auxi », qui met \
-                 Flatpak en avant et crée un point de restauration avant chaque \
-                 opération. Réactiver APT direct rend ces commandes utilisables \
-                 telles quelles — mais sans ce filet de sécurité.",
+                "Par défaut, « apt » et « apt-get » fonctionnent directement: un \
+                 point de restauration est créé avant chaque opération, et le \
+                 noyau, le bureau et ce centre ne peuvent pas être retirés par \
+                 mégarde. Les masquer renvoie ces commandes vers « auxi », qui \
+                 met Flatpak en avant.",
             ))
             .push(
                 widget::Row::new()
@@ -33,9 +34,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     .align_y(iced::Alignment::Center)
                     .push(
                         widget::text::body(if app.apt_direct {
-                            "APT direct: actif"
+                            "APT direct: actif (par défaut)"
                         } else {
-                            "APT direct: masqué (recommandé)"
+                            "APT direct: masqué, renvoyé vers auxi"
                         })
                         .width(iced::Length::Fill),
                     )
@@ -48,18 +49,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .padding(14)
     .width(iced::Length::Fill);
 
-    // Distinct d'APT direct: on peut vouloir des applications DEB dans le
-    // centre tout en gardant apt/apt-get renvoyes vers auxi.
+    // Depuis la 0.7.0, la page Applications offre toujours Flatpak/DEB: ce
+    // reglage ne gouverne plus que le repli DEB de `auxi install NOM`.
     let deb = widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Applications DEB"))
+            .push(widget::text::heading("Applications DEB en ligne de commande"))
             .push(widget::text::caption(
-                "Par défaut, les applications s'installent depuis Flatpak \
-                 (Flathub), isolées du système. Activer l'installation DEB ajoute \
-                 une liste déroulante Flatpak / DEB à la page Applications. Flatpak \
-                 reste prioritaire: « auxi install » ne prend le paquet DEB que si \
-                 aucun Flatpak n'existe.",
+                "Les applications s'installent depuis Flatpak (Flathub), isolées du \
+                 système; la page Applications permet toujours de choisir DEB. Ce \
+                 réglage concerne « auxi install NOM »: activé, il prend le paquet \
+                 DEB quand aucun Flatpak n'existe.",
             ))
             .push(
                 widget::Row::new()
@@ -67,9 +67,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     .align_y(iced::Alignment::Center)
                     .push(
                         widget::text::body(if app.deb_apps {
-                            "Installation DEB: activée"
+                            "Repli DEB d'auxi install: activé"
                         } else {
-                            "Installation DEB: désactivée (recommandé)"
+                            "Repli DEB d'auxi install: désactivé (recommandé)"
                         })
                         .width(iced::Length::Fill),
                     )

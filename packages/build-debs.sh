@@ -17,7 +17,7 @@
 #                               60 minutes, dans la session (zone de
 #                               notification -> Parametres > Mises a jour)
 #   auxinuxos-release_<R>_<arch>.deb la VERSION d'AuxiNux OS (une par ISO publiee,
-#                               R = 0.6.0+AAAAMMJJ[.N]) et les reglages du
+#                               R = 0.7.0+AAAAMMJJ[.N]) et les reglages du
 #                               systeme installe (packages/release/root/)
 #
 # auxinuxos-release (depuis le 2026-10-09): chaque ISO publiee est une
@@ -39,7 +39,7 @@
 #   packages/build-debs.sh [--out DIR]
 # Variables:
 #   AUXINUX_CENTER_BIN  binaire du Center deja compile (sinon target/release)
-#   AUXINUX_RELEASE     version d'AuxiNux OS: 0.6.0+AAAAMMJJ[.N]
+#   AUXINUX_RELEASE     version d'AuxiNux OS: 0.7.0+AAAAMMJJ[.N]
 #                       (defaut: version de os-release + date du jour)
 #   AUXINUX_STRIP=0     ne pas stripper le binaire (tests avec un faux binaire)
 #   AUXINUX_ARCH        architecture du paquet auxinux-center (defaut: celle
@@ -88,7 +88,7 @@ if [[ "${BIN_VERSION}" != "auxinux-center ${VERSION}" ]]; then
   exit 65
 fi
 
-# Version d'AuxiNux OS: celle de os-release (0.6.0), plus l'edition (la date
+# Version d'AuxiNux OS: celle de os-release (0.7.0), plus l'edition (la date
 # de l'ISO, et .N pour une seconde ISO le meme jour).
 RELEASE_DIR="${SCRIPT_DIR}/release"
 OS_VERSION="$(sed -n 's/^VERSION="\([^ "]*\).*/\1/p' "${RELEASE_DIR}/root/usr/lib/os-release")"
@@ -295,10 +295,19 @@ NOTES="$(sed -e '/^[[:space:]]*$/d' -e 's/^/ /' "${RELEASE_DIR}/NOUVEAUTES")"
 REL_DEPENDS="auxi (>= ${VERSION}), auxinux-center (>= ${VERSION}), auxinuxos-agent-update (>= ${VERSION})"
 REL_DEPENDS="${REL_DEPENDS}, kernel-auxinuxos, auxinux-shell (>= 0.3.33)"
 # Applications AuxiNux publiees pour les deux architectures (arm64 depuis le
-# 2026-10-26); AuxiMail n'existe encore qu'en amd64.
-REL_DEPENDS="${REL_DEPENDS}, auxioffice, auxitext, auxicorrect, auxipak (>= 1.0.11)"
+# 2026-10-26).
+REL_DEPENDS="${REL_DEPENDS}, auxitext, auxipak (>= 1.0.11)"
+# AuxiOffice, AuxiCorrect et AuxiMail ne sont plus exiges depuis la 0.7.0
+# (decision d'aporler, 2026-12-15: LibreOffice en Flatpak, Okular). Les
+# machines deja installees les GARDENT: une machine passee par une mise a jour
+# qui les a tires les a marques « automatiques », et sans plus personne pour
+# les exiger, `auxi autoremove` les emporterait. Un SUGGESTS les protege
+# (APT::AutoRemove::SuggestsImportant, vrai par defaut) sans jamais les
+# installer: apt n'installe pas les suggestions, et release_new_recommends
+# (auxi) ne lit que les Recommends.
+REL_SUGGESTS="auxioffice, auxicorrect"
 if [[ "${ARCH}" == "amd64" ]]; then
-  REL_DEPENDS="${REL_DEPENDS}, auxi-mail"
+  REL_SUGGESTS="${REL_SUGGESTS}, auxi-mail"
 fi
 REL_DEPENDS="${REL_DEPENDS}, plymouth, base-files"
 # AuxiNux Virtua Desktop (0.6.0): RECOMMANDE et non exige. Son depot (Virtua)
@@ -310,6 +319,12 @@ REL_RECOMMENDS=""
 if [[ "${ARCH}" == "amd64" ]]; then
   REL_RECOMMENDS="auxinux-virtua-desktop, qemu-system-x86, qemu-utils, ovmf, swtpm, freerdp3-x11"
 fi
+# Protected: yes (0.7.0, apt direct actif par defaut): dpkg refuse de retirer
+# ce paquet, et apt refuse de retirer ce qu'il exige -- noyau, AuxiNux Shell,
+# auxi, le centre, Plymouth --, meme avec --allow-remove-essential (essaye sur
+# apt 3.0, 2026-12-15). Un `apt remove` mal lu ne peut plus emporter le
+# bureau. Retirer le paquet lui-meme reste possible, volontairement:
+# --allow-remove-essential puis « Yes, do as I say! ».
 cat >"${REL_ROOT}/DEBIAN/control" <<EOF
 Package: auxinuxos-release
 Version: ${RELEASE}
@@ -317,8 +332,10 @@ Architecture: ${ARCH}
 Maintainer: ${MAINTAINER}
 Section: admin
 Priority: important
+Protected: yes
 Depends: ${REL_DEPENDS}
 ${REL_RECOMMENDS:+Recommends: ${REL_RECOMMENDS}}
+Suggests: ${REL_SUGGESTS}
 Replaces: auxinux-center (<< 0.2.3)
 Breaks: auxinux-center (<< 0.2.3)
 Homepage: ${HOMEPAGE}

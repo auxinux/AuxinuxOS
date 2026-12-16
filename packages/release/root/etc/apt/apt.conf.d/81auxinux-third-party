@@ -1,0 +1,10 @@
+// Depots APT tiers (AuxiNux OS 0.7.0): apt direct est actif par defaut, et ce
+// qui casse vraiment une Debian, ce sont les depots tiers (une mise a jour
+// d'AuxiNux OS ou le passage a la version majeure suivante bloques des mois
+// plus tard). Apres chaque `apt update` reussi, `auxi sources --notice`
+// signale UNE fois, a un terminal, chaque depot qui n'est ni Debian, ni
+// AuxiNux, ni Brave. Il ne bloque rien; `auxi check` et `auxi sources` les
+// listent a tout moment.
+//
+// Toujours vrai en sortie: un hook en echec ferait echouer `apt update`.
+APT::Update::Post-Invoke-Success { "if [ -x /usr/bin/auxi ]; then /usr/bin/auxi sources --notice || true; fi"; };

@@ -661,7 +661,11 @@ pub fn install(id: &str, source: &str, on_line: &mut dyn FnMut(&str)) -> ActionR
             on_line,
             &done,
         ),
-        _ => progress::auxi(&["install", "--deb", id], on_line, &done),
+        // --allow-deb: la personne a choisi DEB dans la liste de la page;
+        // c'est l'autorisation, pour cette installation seulement (le
+        // reglage `auxi set deb` ne gouverne plus que le repli DEB de
+        // `auxi install NOM` en ligne de commande).
+        _ => progress::auxi(&["install", "--deb", "--allow-deb", id], on_line, &done),
     }
 }
 

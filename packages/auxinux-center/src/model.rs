@@ -251,6 +251,13 @@ pub struct RecoveryState {
     /// GRUB (mode temporaire, racine en memoire), ou `None` en temps normal.
     #[serde(default)]
     pub demarre_sur: Option<u32>,
+    /// Espace du disque systeme: (libre, total), en octets. Les instantanes
+    /// partagent leurs donnees avec le systeme: snapper ne sait dire la place
+    /// de chacun qu'avec les quotas BTRFS, que l'on n'active pas (ils
+    /// ralentissent les machines qui ont beaucoup d'instantanes). On montre
+    /// donc ce que la personne veut savoir: la place qui reste.
+    #[serde(default)]
+    pub espace: Option<(u64, u64)>,
 }
 
 #[cfg(test)]

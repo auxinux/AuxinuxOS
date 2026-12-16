@@ -8,13 +8,16 @@
 # auxinux-shell », constate a la 1re construction ARM le 2026-10-25); en PC,
 # le rootfs etait toujours reutilise et le defaut restait cache.
 #
-# Marqueur [amd64]: applications pas encore publiees en arm64 (2026-10-26:
-# seul AuxiMail; AuxiOffice, AuxiText, AuxiCorrect et AuxiPak le sont).
+# Marqueur [amd64]: applications pas encore publiees en arm64.
+#
+# AuxiNux OS 0.7.0 (decision d'aporler, 2026-12-15): AuxiOffice, AuxiCorrect
+# et AuxiMail sortent de l'image (hors-socle.txt). La suite bureautique est
+# LibreOffice en Flatpak (installe par l'assistant, comme Bottles), le lecteur
+# PDF Okular (bureau-auxinux.txt). AuxiText reste l'editeur de texte. Les
+# machines deja installees GARDENT leurs applications (Suggests de
+# auxinuxos-release, voir build-debs.sh).
 
 auxinux-shell
 auxi-shell-auxipak
-auxioffice
 auxitext
-auxi-mail [amd64]
-auxicorrect
 auxipak

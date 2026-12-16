@@ -12,9 +12,21 @@
 #     des listes ne suffit pas, ils resteraient installes;
 #   - check-rootfs.sh REFUSE une image qui en contient un.
 
-# Navigateur (l'assistant propose Firefox, Brave, LibreWolf, Chromium, Vivaldi,
-# tous en Flatpak; Brave en DEB jusqu'a la 0.5.0)
+# Navigateur: rien dans l'image. L'assistant propose Brave Origin (DEB du depot
+# officiel de Brave, coche d'avance depuis la 0.7.0), Firefox, Brave, LibreWolf,
+# Chromium et Vivaldi (Flatpak). Le depot Brave est livre DESACTIVE.
 brave-browser
+brave-origin
+# Tire par les deux: possede /usr/share/keyrings/brave-browser-archive-keyring.gpg.
+brave-keyring
+
+# Applications AuxiNux sorties de l'image en 0.7.0 (decision d'aporler,
+# 2026-12-15): LibreOffice (Flatpak) remplace AuxiOffice, Okular remplace
+# AuxiPDF; AuxiCorrect et AuxiMail retires pour le moment. Les machines deja
+# installees les gardent.
+auxioffice
+auxicorrect
+auxi-mail
 
 # Vie privee (proposes, coches par defaut, dans l'assistant)
 keepassxc
@@ -24,7 +36,7 @@ onionshare
 metadata-cleaner
 bleachbit
 
-# Editeur de texte: remplace par AuxiText (paquet auxitext, AuxiOffice), 2026-10-04.
+# Editeur de texte: remplace par AuxiText (paquet auxitext), 2026-10-04.
 kate
 
 # Bureautique

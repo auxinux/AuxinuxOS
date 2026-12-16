@@ -122,17 +122,17 @@ fn intro<'a>() -> Element<'a, Message> {
     // promet pas.
     let socle = if assistant::couche_windows() {
         "Votre système est installé avec le strict nécessaire: le bureau \
-         AuxiNux Shell, les applications AuxiNux (AuxiOffice avec \
-         AuxiPDF, AuxiText, AuxiMail, le correcteur AuxiCorrect), le \
-         catalogue AuxiPak, quelques outils de KDE (fichiers, terminal, \
-         images) et de quoi faire tourner les applications Windows \
-         (Wine et Bottles). KDE Plasma s'installe depuis Réglages."
+         AuxiNux Shell, l'éditeur AuxiText, le catalogue AuxiPak, quelques \
+         outils de KDE (lecteur PDF Okular, images, captures) et de quoi \
+         faire tourner les applications Windows (Wine). La suite \
+         bureautique LibreOffice et Bottles s'ajoutent à votre choix. \
+         KDE Plasma s'installe depuis Réglages."
     } else {
         "Votre système est installé avec le strict nécessaire: le bureau \
-         AuxiNux Shell, les applications AuxiNux (AuxiOffice avec \
-         AuxiPDF, AuxiText, AuxiMail, le correcteur AuxiCorrect), le \
-         catalogue AuxiPak et quelques outils de KDE (fichiers, terminal, \
-         images). KDE Plasma s'installe depuis Réglages."
+         AuxiNux Shell, l'éditeur AuxiText, le catalogue AuxiPak et \
+         quelques outils de KDE (lecteur PDF Okular, images, captures). La \
+         suite bureautique LibreOffice s'ajoute à votre choix. KDE Plasma \
+         s'installe depuis Réglages."
     };
     card(
         widget::Column::new()
@@ -241,6 +241,7 @@ fn recap(app: &App) -> Element<'_, Message> {
     for entry in sel.applications() {
         let origin = match entry.source {
             assistant::Source::Flatpak => "Flatpak (Flathub)",
+            assistant::Source::BraveOrigin => "Dépôt officiel de Brave",
         };
         list = list.push(
             widget::Row::new()
