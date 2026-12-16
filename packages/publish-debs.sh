@@ -37,7 +37,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_HOST="${AUXINUX_BUILD_HOST:-virtua-dev}"
+# Hote de build: homedev depuis le 2026-12-16 (decision d'aporler: virtua-dev
+# n'est plus utilise).
+BUILD_HOST="${AUXINUX_BUILD_HOST:-homedev}"
 REPO_HOST="${AUXINUX_REPO_HOST:-virtua-repo}"
 PUB_DIR="${AUXINUX_APPS_PUB_DIR:-auxinuxos-apps-pub}"
 BASE_URL="${AUXINUX_REPO_URL:-https://dep.auxinux.ca/AUXINUXOS}"

@@ -39,7 +39,9 @@
 #             se contente de verifier et d'afficher ce qu'il ferait
 set -euo pipefail
 
-BUILD_HOST="${AUXINUX_BUILD_HOST:-virtua-dev}"
+# Hote de build: homedev depuis le 2026-12-16 (decision d'aporler: virtua-dev
+# n'est plus utilise).
+BUILD_HOST="${AUXINUX_BUILD_HOST:-homedev}"
 REPO_HOST="${AUXINUX_REPO_HOST:-virtua-repo}"
 REPO_DIR="${AUXINUX_REPO_DIR:-/var/www/dep.auxinux.ca/DOWNLOAD/ISO}"
 PUBLIC_URL="${AUXINUX_PUBLIC_URL:-https://dep.auxinux.ca/DOWNLOAD/ISO}"
