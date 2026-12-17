@@ -16,3 +16,8 @@
 # l'image, il est actif des le premier demarrage, sans Internet; le Shell
 # reprend les regles d'une machine qui avait ufw.
 firewalld
+# nftables (commande nft): firewalld n'en fait qu'une recommandation (il lui
+# suffit de python3-nftables) et l'image 0.7.0 ne l'avait pas. AuxiNux Shell
+# s'en sert pour verifier que les regles sont chargees dans le noyau et l'exige
+# depuis la 0.3.36; sans elle, un « nft list ruleset » de depannage echoue.
+nftables

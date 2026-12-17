@@ -550,6 +550,8 @@ need_package fonts-liberation "documents Windows sans les metriques d'Arial et T
 echo "-- Pare-feu"
 # firewalld depuis la 0.5.0: le Shell (Parametres > Securite) ne pilote plus ufw.
 need_package firewalld "aucun pare-feu: Parametres > Securite dirait « non protege »"
+need_package nftables "pas de commande nft: le pare-feu ne peut pas etre verifie ni depanne"
+need_package iproute2 "pas de ss ni de ip: le pare-feu ne voit plus les sessions SSH/VPN a preserver"
 need_file /etc/systemd/system/multi-user.target.wants/firewalld.service \
   "firewalld installe mais NON ACTIVE: la machine n'est pas protegee"
 

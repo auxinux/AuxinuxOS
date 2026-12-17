@@ -41,6 +41,11 @@ gnupg
 gpg
 apt-transport-https
 network-manager
+# iproute2 (ip, ss): Priority important chez Debian, donc ABSENT d'une image
+# --variant=apt. Absent de la 0.7.0: Parametres > Securite > Pare-feu ne voyait
+# plus les sessions SSH ni les VPN a preserver (ss) et la commande « ipconfig »
+# du terminal echouait (ip). AuxiNux Shell l'exige aussi depuis la 0.3.36.
+iproute2
 live-boot
 live-config
 flatpak
