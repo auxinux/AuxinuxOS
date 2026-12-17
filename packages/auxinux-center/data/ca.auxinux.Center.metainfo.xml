@@ -38,6 +38,15 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.18" date="2026-12-17">
+      <description>
+        <p>
+          Applications page: the view buttons get their own line, which wraps
+          in a narrow window, instead of squeezing the page description into
+          a one-word column.
+        </p>
+      </description>
+    </release>
     <release version="0.2.17" date="2026-12-15">
       <description>
         <p>

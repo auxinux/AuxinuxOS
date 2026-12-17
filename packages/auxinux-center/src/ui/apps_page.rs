@@ -47,17 +47,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 .into(),
         );
     }
-    let header = widgets::header(
-        "Applications",
-        if kernel_view {
-            "Noyaux AuxiNux: le noyau actif, les autres versions, les noyaux en essai"
-        } else if permissions_view {
-            "Ce que chaque application Flatpak a le droit de faire"
-        } else {
-            "Flatpak (Flathub) par défaut; paquets DEB au choix dans la liste"
-        },
-        buttons,
-    );
+    // Titre seul, puis les vues sur leur propre ligne, qui passe a la ligne
+    // si la fenetre est etroite. Avec le titre, une phrase d'explication et
+    // cinq boutons sur une meme ligne, la phrase tombait dans une colonne
+    // d'un mot de large (constate par aporler sur la 0.7.0, 2026-12-16), et
+    // elle repetait ce que dit deja la liste Source.
+    let header: Element<Message> = widget::Column::new()
+        .spacing(12)
+        .push(widget::text::title3("Applications"))
+        .push(widget::flex_row(buttons).spacing(8))
+        .into();
 
     // Vues Noyau et Permissions: ni recherche ni source Flatpak/DEB, qui
     // n'ont pas de sens ici.
@@ -119,7 +118,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // En DEB, dire ce que l'on quitte: ni isolation, versions de Debian stable.
     if app.apps_source() != APPS_SOURCES[0] {
         source_row = source_row.push(widget::text::caption(
-            "Paquets DEB: non isolés du système, versions de Debian stable.              Un point de restauration est créé avant chaque installation.",
+            "DEB : non isolé, versions de Debian stable.",
         ));
     }
     let page = widget::Column::new()
