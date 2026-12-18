@@ -41,7 +41,10 @@ btrfs() {
     echo "STUB btrfs: echec simule" >&2
     return 1
   fi
-  mkdir -p "${4:-}"   # btrfs subvolume snapshot SRC DEST
+  case "${2:-}" in
+    snapshot) mkdir -p "${4:-}" ;;   # btrfs subvolume snapshot SRC DEST
+    delete)   rm -rf "${3:?}" ;;     # btrfs subvolume delete CHEMIN
+  esac
   return 0
 }
 
@@ -98,6 +101,47 @@ BTRFS_SHOULD_FAIL=1
 check "sort en 69" "$?" "69"
 check "@ remis en place" "$(cat "${BTRFS_TOPLEVEL_MNT}/@/marqueur" 2>/dev/null)" "systeme-actuel"
 check "aucun @.rollback-* orphelin" "$(ls -d "${BTRFS_TOPLEVEL_MNT}"/@.rollback-* 2>/dev/null | wc -l)" "0"
+check "aucun systeme provisoire orphelin" "$(ls -d "${BTRFS_TOPLEVEL_MNT}"/@.restore-* 2>/dev/null | wc -l)" "0"
+
+echo "== 6. Interruption PENDANT la copie: \"@\" n'a jamais bouge (audit du 2026-12-18) =="
+# Avant, "@" etait renomme AVANT la creation de l'instantane: Ctrl-C a ce
+# moment laissait la machine sans racine. Le faux btrfs observe l'etat du
+# disque au moment ou la copie commence.
+reset_fs
+BTRFS_SHOULD_FAIL=0
+btrfs_orig="$(declare -f btrfs)"
+btrfs() {
+  if [[ "${2:-}" == snapshot ]]; then
+    [[ -f "${BTRFS_TOPLEVEL_MNT}/@/marqueur" ]] && echo present >"${TOP}/etat-pendant-copie"
+    mkdir -p "${4:-}"
+  fi
+  return 0
+}
+run_rollback 7 --yes >/dev/null 2>&1
+check "\"@\" encore en place pendant la copie" "$(cat "${TOP}/etat-pendant-copie" 2>/dev/null)" "present"
+check "echange fait ensuite" "$(cat "${BTRFS_TOPLEVEL_MNT}"/@.rollback-*/marqueur 2>/dev/null)" "systeme-actuel"
+check "plus de nom provisoire" "$(ls -d "${BTRFS_TOPLEVEL_MNT}"/@.restore-* 2>/dev/null | wc -l)" "0"
+eval "${btrfs_orig}"
+
+echo "== 7. \"@\" absent (restauration interrompue par une ancienne version): reprise possible =="
+reset_fs
+mv "${BTRFS_TOPLEVEL_MNT}/@" "${BTRFS_TOPLEVEL_MNT}/@.rollback-20261001-000000"
+( run_rollback 7 --yes ) >/dev/null 2>&1
+check "sort en 0" "$?" "0"
+check "un \"@\" est remis" "$([[ -d "${BTRFS_TOPLEVEL_MNT}/@" ]] && echo oui)" "oui"
+
+echo "== 8. rollback-cleanup ne supprime jamais le systeme en cours d'execution =="
+reset_fs
+mkdir -p "${BTRFS_TOPLEVEL_MNT}/@.rollback-20261201-101010" "${BTRFS_TOPLEVEL_MNT}/@.rollback-20261101-101010" \
+  "${BTRFS_TOPLEVEL_MNT}/@.restore-20261101-111111"
+# Apres `auxi rollback` et avant le redemarrage: / est le sous-volume mis de cote.
+findmnt() { echo "/dev/loop9[/@.rollback-20261201-101010]"; }
+( run_rollback_cleanup --yes ) >/dev/null 2>&1
+check "sort en 0" "$?" "0"
+check "le systeme en cours est conserve" "$([[ -d "${BTRFS_TOPLEVEL_MNT}/@.rollback-20261201-101010" ]] && echo oui)" "oui"
+check "l'ancien systeme mis de cote est supprime" "$([[ -d "${BTRFS_TOPLEVEL_MNT}/@.rollback-20261101-101010" ]] && echo oui || echo non)" "non"
+check "le reste d'une restauration interrompue aussi" "$([[ -d "${BTRFS_TOPLEVEL_MNT}/@.restore-20261101-111111" ]] && echo oui || echo non)" "non"
+findmnt() { echo "/dev/loop9[/@]"; }
 
 rm -rf "${TOP}"
 echo

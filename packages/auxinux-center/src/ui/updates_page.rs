@@ -35,12 +35,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 widgets::stage_or_start(&app.updates_stage),
             )
         }
-        Loading::Ready(list) if list.is_empty() => widgets::empty(
-            "Votre système est à jour",
-            "Rien à installer pour le moment.",
-        ),
+        Loading::Ready(list) if list.is_empty() => match &app.updates_warning {
+            Some(warning) => widgets::empty("Recherche des mises à jour incomplète", warning),
+            None => widgets::empty("Votre système est à jour", "Rien à installer pour le moment."),
+        },
         Loading::Ready(list) => {
             let mut col = widget::Column::new().spacing(8);
+            if let Some(warning) = &app.updates_warning {
+                col = col.push(widget::text::caption(warning.clone()));
+            }
             for (index, entry) in list.iter().enumerate() {
                 let mut info = widget::Column::new()
                     .spacing(2)

@@ -163,8 +163,10 @@ fn custom_form(app: &App) -> Element<'_, Message> {
             .spacing(8)
             .push(widget::text::heading("Ajouter un dépôt personnalisé"))
             .push(widget::text::caption(
-                "Format deb822. Seuls les champs Types, URIs, Suites, Components, \
-                 Architectures, Signed-By et Enabled sont acceptés.",
+                "Format deb822: Types, URIs et Suites sont obligatoires; Components, \
+                 Architectures, Signed-By et Enabled sont acceptés. Sur une ligne, \
+                 séparez les champs par « / » (comme dans l'exemple): le centre en \
+                 fait un champ par ligne.",
             ))
             .push(
                 widget::text_input("Nom (ex. mon-depot)", &app.custom_name)

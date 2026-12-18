@@ -32,7 +32,88 @@ fn pretty_name(file: &str) -> String {
 }
 
 fn is_protected(base: &str) -> bool {
-    base.starts_with("auxinux")
+    base.to_ascii_lowercase().starts_with("auxinux")
+}
+
+/// Noms qu'un depot personnalise ne peut pas prendre: il ecraserait une source
+/// du systeme ou la cle d'un depot connu. Meme liste que l'assistant
+/// privilegie (`reserved_name`), qui fait foi: ici, le refus est seulement
+/// immediat et lisible.
+fn is_reserved_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("auxinux")
+        || n.starts_with("debian")
+        || matches!(n.as_str(), "virtua" | "brave-browser-release" | "vscode" | "docker" | "mozilla" | "mullvad" | "signal")
+}
+
+/// Nom de fichier de /etc/apt/sources.list.d transmis a l'assistant
+/// privilegie (qui le revalide): un nom seul, jamais un chemin ni une option.
+fn is_safe_source_file(file: &str) -> bool {
+    let base = file.trim_end_matches(".disabled");
+    !file.is_empty()
+        && file.len() <= 150
+        && !file.contains("..")
+        && file.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && file.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && (base.ends_with(".list") || base.ends_with(".sources"))
+}
+
+const DEB822_KEYS: [&str; 7] = [
+    "Types:",
+    "URIs:",
+    "Suites:",
+    "Components:",
+    "Architectures:",
+    "Signed-By:",
+    "Enabled:",
+];
+
+/// Un champ par ligne.
+///
+/// Le champ du centre tient sur UNE ligne, et son exemple separe les champs
+/// par « / »: « Types: deb / URIs: https://… / Suites: trixie ». Ecrit tel
+/// quel, apt lisait un type « deb / URIs: … », refusait TOUTES les sources et
+/// plus aucune mise a jour ne passait (audit du 2026-12-18, reproduit avec
+/// apt 3.0). Chaque nom de champ qui n'est pas en debut de ligne en commence
+/// une; le separateur qui le precede (/ | ; ,) est retire.
+pub fn normalize_sources_body(body: &str) -> String {
+    let mut out = String::new();
+    for raw in body.lines() {
+        let mut rest = raw.trim();
+        while !rest.is_empty() {
+            // Prochain nom de champ APRES le debut, precede d'un blanc.
+            let next = DEB822_KEYS
+                .iter()
+                .filter_map(|k| {
+                    rest.match_indices(k)
+                        .map(|(i, _)| i)
+                        .find(|&i| i > 0 && rest[..i].ends_with(char::is_whitespace))
+                })
+                .min();
+            let (line, tail) = match next {
+                Some(i) => rest.split_at(i),
+                None => (rest, ""),
+            };
+            let mut line = line.trim();
+            if next.is_some() {
+                // Le separateur tape AVANT le champ suivant: un mot fait
+                // seulement de / | ; , -- ou un ; , | colle a la valeur. Une
+                // barre qui termine une valeur (URL, suite « ./ ») reste.
+                if let Some((head, last)) = line.rsplit_once(char::is_whitespace) {
+                    if last.chars().all(|c| matches!(c, '/' | '|' | ';' | ',')) {
+                        line = head.trim_end();
+                    }
+                }
+                line = line.trim_end_matches(['|', ';', ',']).trim_end();
+            }
+            if !line.is_empty() {
+                out.push_str(line);
+                out.push('\n');
+            }
+            rest = tail;
+        }
+    }
+    out
 }
 
 /// A GPG key URL is only ever fetched, in root context, by the preset/custom
@@ -57,15 +138,14 @@ fn is_safe_sources_body(body: &str) -> bool {
     if body.is_empty() || body.len() > 4096 {
         return false;
     }
-    let allowed_keys = [
-        "Types:",
-        "URIs:",
-        "Suites:",
-        "Components:",
-        "Architectures:",
-        "Signed-By:",
-        "Enabled:",
-    ];
+    let allowed_keys = DEB822_KEYS;
+    // Types, URIs et Suites sont obligatoires (l'assistant verifie aussi les
+    // valeurs).
+    for needed in ["Types:", "URIs:", "Suites:"] {
+        if !body.lines().any(|l| l.trim_start().starts_with(needed)) {
+            return false;
+        }
+    }
     for raw in body.lines() {
         let line = raw.trim_end();
         if line.is_empty() {
@@ -140,21 +220,17 @@ pub fn set_apt_source_enabled(file: &str, enabled: bool) -> ActionResult {
     if file.contains('/') || file.contains("..") {
         return ActionResult::err("nom de fichier invalide");
     }
-    let base = file.trim_end_matches(".disabled");
-    let (from, to) = if enabled {
-        (format!("{SOURCES_DIR}/{base}.disabled"), format!("{SOURCES_DIR}/{base}"))
-    } else {
-        (format!("{SOURCES_DIR}/{base}"), format!("{SOURCES_DIR}/{base}.disabled"))
-    };
-    if !Path::new(&from).exists() {
-        return ActionResult::ok("déjà dans l'état demandé");
+    if !is_safe_source_file(file) {
+        return ActionResult::err("nom de fichier invalide");
     }
-    let out = run_pkexec(&["mv", "-f", &from, &to]);
+    // L'assistant privilegie renomme (ou remet « Enabled: yes ») et rafraichit
+    // les listes: une seule authentification, sous l'action « sources de
+    // logiciels », et le controle du nom est fait cote root.
+    let out = run_pkexec(&[SOURCE_HELPER, if enabled { "enable" } else { "disable" }, file]);
     if out.ok {
-        let _ = run_pkexec(&["auxi", "update"]);
         ActionResult::ok(if enabled { "Dépôt activé" } else { "Dépôt désactivé" })
     } else {
-        ActionResult::err(out.stderr)
+        ActionResult::err(helper_error(&out.stderr))
     }
 }
 
@@ -166,21 +242,21 @@ pub fn remove_apt_source(file: &str) -> ActionResult {
     if is_protected(base) {
         return ActionResult::err("Dépôt système protégé (non supprimable)");
     }
-    let mut removed = false;
-    for f in [format!("{SOURCES_DIR}/{base}"), format!("{SOURCES_DIR}/{base}.disabled")] {
-        if Path::new(&f).exists() {
-            let out = run_pkexec(&["rm", "-f", &f]);
-            if !out.ok {
-                return ActionResult::err(out.stderr);
-            }
-            removed = true;
-        }
+    if !is_safe_source_file(file) {
+        return ActionResult::err("nom de fichier invalide");
     }
-    if removed {
-        let _ = run_pkexec(&["auxi", "update"]);
+    let present = [format!("{SOURCES_DIR}/{base}"), format!("{SOURCES_DIR}/{base}.disabled")]
+        .iter()
+        .any(|f| Path::new(f).exists());
+    if !present {
+        return ActionResult::ok("rien à retirer");
+    }
+    // L'assistant retire aussi la cle du depot et son condensat epingle.
+    let out = run_pkexec(&[SOURCE_HELPER, "remove", file]);
+    if out.ok {
         ActionResult::ok("Dépôt retiré")
     } else {
-        ActionResult::ok("rien à retirer")
+        ActionResult::err(helper_error(&out.stderr))
     }
 }
 
@@ -274,12 +350,18 @@ pub fn add_custom_apt_source(name: &str, sources_body: &str, key_url: &str) -> A
     if safe.is_empty() || safe.len() > 64 {
         return ActionResult::err("nom invalide");
     }
+    if is_reserved_name(&safe) {
+        return ActionResult::err(format!("« {safe} » est un nom réservé au système: choisissez-en un autre"));
+    }
+    // Un champ par ligne, quelle que soit la facon dont il a ete tape.
+    let normalized = normalize_sources_body(sources_body);
+    let sources_body = normalized.as_str();
     // Pre-validation cote interface pour rendre l'erreur immediate et lisible.
     // Le controle qui FAIT FOI est celui de l'assistant privilegie: c'est lui
     // qui s'execute en root.
     if !is_safe_sources_body(sources_body) {
         return ActionResult::err(
-            "corps de dépôt invalide (champs deb822 attendus, sans caractère spécial)",
+            "corps de dépôt invalide: Types, URIs et Suites sont obligatoires (champs deb822, sans caractère spécial)",
         );
     }
     let key_trimmed = key_url.trim();
@@ -329,9 +411,38 @@ pub fn list_flatpak_remotes() -> Vec<FlatpakRemote> {
     remotes
 }
 
+/// Un nom de remote transmis en argument a `flatpak`, en root pour ceux du
+/// systeme: jamais une option.
+fn is_safe_remote_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+}
+
+/// Le remote appartient-il a l'installation du SYSTEME ? (`flatpak remotes`
+/// liste aussi ceux de l'installation de l'utilisateur.)
+fn is_system_remote(name: &str) -> bool {
+    run("flatpak", &["remotes", "--system", "--show-disabled", "--columns=name"])
+        .stdout
+        .lines()
+        .any(|l| l.trim() == name)
+}
+
 pub fn set_flatpak_remote_enabled(name: &str, enabled: bool) -> ActionResult {
+    if !is_safe_remote_name(name) {
+        return ActionResult::err("nom de remote invalide");
+    }
     let flag = if enabled { "--enable" } else { "--disable" };
-    let out = run_pkexec(&["flatpak", "remote-modify", flag, name]);
+    // Un remote de l'installation de l'utilisateur (flatpak --user) se regle
+    // sans privilege, et dans SON installation: en root, `remote-modify`
+    // visait celle du systeme et echouait (« remote introuvable »), ou
+    // reglait un remote homonyme qui n'etait pas celui affiche.
+    let out = if is_system_remote(name) {
+        run_pkexec(&["flatpak", "remote-modify", "--system", flag, name])
+    } else {
+        run("flatpak", &["remote-modify", "--user", flag, name])
+    };
     if out.ok {
         ActionResult::ok("Remote mis à jour")
     } else {
@@ -423,6 +534,64 @@ mod tests {
         assert!(!is_safe_sources_body("Types: deb\nAUXIEOF\n"));
         assert!(!is_safe_sources_body(""));
         assert!(!is_safe_sources_body(&"Types: deb\n".repeat(1000)));
+    }
+
+    /// Audit du 2026-12-18: l'exemple affiche par le centre, tape tel quel,
+    /// rendait apt inutilisable.
+    #[test]
+    fn a_one_line_body_becomes_one_field_per_line() {
+        let typed = "Types: deb / URIs: https://repo.example.net/debian / Suites: trixie / Components: main";
+        let body = normalize_sources_body(typed);
+        assert_eq!(
+            body,
+            "Types: deb\nURIs: https://repo.example.net/debian\nSuites: trixie\nComponents: main\n"
+        );
+        assert!(is_safe_sources_body(&body));
+        // Sans separateur, avec d'autres separateurs, deja sur plusieurs lignes.
+        assert_eq!(
+            normalize_sources_body("Types: deb URIs: https://a.example.net/x | Suites: trixie; Components: main contrib"),
+            "Types: deb\nURIs: https://a.example.net/x\nSuites: trixie\nComponents: main contrib\n"
+        );
+        let multi = "Types: deb\nURIs: https://a.example.net\nSuites: ./\n";
+        assert_eq!(normalize_sources_body(multi), multi, "une suite « ./ » garde sa barre");
+        assert_eq!(
+            normalize_sources_body("Types: deb / URIs: https://a.example.net/x/ / Suites: ./"),
+            "Types: deb\nURIs: https://a.example.net/x/\nSuites: ./\n",
+            "la barre d'une URL ou d'une suite n'est pas un separateur"
+        );
+        // Un corps incomplet est refuse avant tout appel privilegie.
+        assert!(!is_safe_sources_body("Types: deb\nURIs: https://a.example.net\n"));
+        assert!(!is_safe_sources_body("Types: deb / URIs: https://a.example.net / Suites: trixie"));
+    }
+
+    #[test]
+    fn reserved_names_and_unsafe_file_names_are_refused_before_pkexec() {
+        for name in ["auxinux-debian", "AuxiNux-apps", "debian", "virtua", "docker", "brave-browser-release"] {
+            assert!(is_reserved_name(name), "{name}");
+            assert!(!add_custom_apt_source(name, "Types: deb\nURIs: https://a.example.net\nSuites: x\n", "").ok);
+        }
+        assert!(!is_reserved_name("mon-depot"));
+        assert!(is_safe_source_file("docker.sources"));
+        assert!(is_safe_source_file("netbird.list.disabled"));
+        for file in ["", "-rf.list", ".cache.sources", "a/b.list", "x..list", "notes.txt", "a b.list"] {
+            assert!(!is_safe_source_file(file), "{file}");
+            assert!(!set_apt_source_enabled(file, true).ok, "{file}");
+        }
+        assert!(!is_safe_remote_name("--system"));
+        assert!(!is_safe_remote_name(""));
+        assert!(is_safe_remote_name("flathub-beta"));
+        assert!(!set_flatpak_remote_enabled("--help", true).ok);
+    }
+
+    #[test]
+    fn privileged_programs_are_always_absolute_paths() {
+        use crate::util::{pkexec_args, root_program};
+        assert_eq!(root_program("auxi"), Some("/usr/bin/auxi"));
+        assert_eq!(root_program("/usr/libexec/auxinux/auxinux-source-helper"), Some("/usr/libexec/auxinux/auxinux-source-helper"));
+        assert_eq!(root_program("mv"), None, "un nom nu inconnu serait cherche dans le PATH de la session");
+        assert_eq!(pkexec_args(&["auxi", "set", "apt=true"]).unwrap(), vec!["/usr/bin/auxi", "set", "apt=true"]);
+        assert!(pkexec_args(&["rm", "-f", "/etc/x"]).is_err());
+        assert!(pkexec_args(&[]).is_err());
     }
 
     #[test]

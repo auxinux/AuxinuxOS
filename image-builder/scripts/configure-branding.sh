@@ -50,9 +50,13 @@ fi
 # Diaporama de l'installateur graphique, GENERE depuis installer/diapositives/
 # -- la meme source que l'installateur console, dans la langue choisie.
 if [[ -d "${ROOTFS}/etc/calamares/branding/auxinuxos" ]]; then
-  python3 "${SCRIPT_DIR}/generate-slideshow.py" "${PROJECT_DIR}/../installer/diapositives" /tmp/auxinux-show.qml
-  sudo install -m 0644 /tmp/auxinux-show.qml "${ROOTFS}/etc/calamares/branding/auxinuxos/show.qml"
-  rm -f /tmp/auxinux-show.qml
+  # mktemp, et non un nom fixe dans /tmp: ce QML est execute en root par
+  # l'installateur graphique, et un autre compte de l'hote de construction
+  # pouvait poser le fichier d'avance.
+  show_qml="$(mktemp)"
+  python3 "${SCRIPT_DIR}/generate-slideshow.py" "${PROJECT_DIR}/../installer/diapositives" "${show_qml}"
+  sudo install -m 0644 "${show_qml}" "${ROOTFS}/etc/calamares/branding/auxinuxos/show.qml"
+  rm -f "${show_qml}"
 fi
 
 # --- Ecran de connexion SDDM -----------------------------------------------

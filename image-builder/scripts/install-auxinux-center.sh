@@ -17,7 +17,11 @@ ARCH="${AUXINUX_ARCH:-$(dpkg --print-architecture 2>/dev/null || echo amd64)}"
 
 BIN="${AUXINUX_CENTER_BIN:-${PKG_DIR}/target/release/auxinux-center}"
 
-if [[ ! -x "${BIN}" ]]; then
+# TOUJOURS recompiler (cargo ne refait que ce qui a change), comme
+# l'installateur plus bas: un binaire simplement PRESENT pouvait venir de
+# sources plus anciennes portant le meme numero de version, et build-debs.sh
+# ne compare que ce numero. AUXINUX_CENTER_BIN reste respecte.
+if [[ -z "${AUXINUX_CENTER_BIN:-}" ]]; then
   echo "==> Compilation d'AuxiNux OS Center"
   "${PKG_DIR}/build.sh"
 fi

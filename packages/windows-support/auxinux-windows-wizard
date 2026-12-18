@@ -83,7 +83,17 @@ if [[ ! -f "${target}" ]]; then
 ${target}" 66
 fi
 
+# Chemin ABSOLU: lance d'un terminal avec un nom relatif (« setup.exe »), le
+# dossier ouvert a Bottles valait « . » et Bottles ne trouvait pas le fichier;
+# un nom commencant par un tiret etait lu par Wine comme une option.
+target="$(realpath -- "${target}" 2>/dev/null || printf '%s' "${target}")"
+
 app_name="$(basename "${target}")"
+# Texte AFFICHE par zenity, qui lit le balisage Pango: « R&D Setup.exe » ou un
+# « < » dans le nom donnait une fenetre au texte VIDE.
+markup_escape() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+app_label="$(markup_escape "${app_name}")"
+target_label="$(markup_escape "${target}")"
 # Nom de prefixe sur: on ne garde que des caracteres inoffensifs pour un nom
 # de repertoire, et on refuse un resultat vide.
 prefix_name="$(printf '%s' "${app_name%.*}" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^-*//;s/-*$//')"
@@ -124,8 +134,8 @@ choice="$(zenity --list --radiolist \
   --title "$(t "Application Windows détectée" "Windows application detected")" \
   --width 720 --height 400 \
   --text "$(t \
-      "« ${app_name} » est un programme conçu pour Windows.\n\nAuxiNux OS peut l'installer dans un espace qui lui est propre : s'il pose problème, rien d'autre n'est touché." \
-      "'${app_name}' is a program built for Windows.\n\nAuxiNux OS can install it in a space of its own: if it misbehaves, nothing else is affected.")" \
+      "« ${app_label} » est un programme conçu pour Windows.\n\nAuxiNux OS peut l'installer dans un espace qui lui est propre : s'il pose problème, rien d'autre n'est touché." \
+      "'${app_label}' is a program built for Windows.\n\nAuxiNux OS can install it in a space of its own: if it misbehaves, nothing else is affected.")" \
   --column "" --column "$(t "Que voulez-vous faire ?" "What would you like to do?")" \
   TRUE  "$(t "Installer ce programme (recommandé)" "Install this program (recommended)")" \
   FALSE "$(t "Installer avec Bottles (jeux, logiciels exigeants)" "Install with Bottles (games, demanding software)")" \
@@ -191,15 +201,15 @@ case "${choice}" in
       # suivre, comme avant.
       zenity --info --no-wrap --title "Bottles" \
         --text "$(t \
-          "Bottles n'a pas pu préparer l'espace automatiquement.\n\nIl va s'ouvrir : créez une bouteille, puis utilisez « Exécuter un fichier » et choisissez :\n${target}" \
-          "Bottles could not prepare the space automatically.\n\nIt will now open: create a bottle, then use 'Run executable' and pick:\n${target}")" 2>/dev/null
+          "Bottles n'a pas pu préparer l'espace automatiquement.\n\nIl va s'ouvrir : créez une bouteille, puis utilisez « Exécuter un fichier » et choisissez :\n${target_label}" \
+          "Bottles could not prepare the space automatically.\n\nIt will now open: create a bottle, then use 'Run executable' and pick:\n${target_label}")" 2>/dev/null
       exec flatpak run "${BOTTLES_ID}"
     fi
     bottles_cli run -b "${bottle}" -e "${target}" >/dev/null 2>&1
     zenity --info --no-wrap --title "Bottles" \
       --text "$(t \
-        "« ${app_name} » a été lancé dans Bottles, espace « ${bottle} ».\n\nPour retrouver le programme : ouvrez Bottles, puis cet espace." \
-        "'${app_name}' was run in Bottles, space '${bottle}'.\n\nTo find the program again: open Bottles, then that space.")" 2>/dev/null
+        "« ${app_label} » a été lancé dans Bottles, espace « ${bottle} ».\n\nPour retrouver le programme : ouvrez Bottles, puis cet espace." \
+        "'${app_label}' was run in Bottles, space '${bottle}'.\n\nTo find the program again: open Bottles, then that space.")" 2>/dev/null
     exit 0
     ;;
 
@@ -257,8 +267,8 @@ ${prefix}" 73
     if [[ ! -f "${prefix}/system.reg" ]]; then
       { wine wineboot --init >"${log}" 2>&1; wineserver -w 2>/dev/null; echo fin; } \
         | progress_window --title "Wine" \
-                          --text "$(t "Préparation de l'espace Windows de « ${app_name} »…\nLa première fois, comptez une minute." \
-                                      "Preparing the Windows space for '${app_name}'…\nThe first time, allow a minute.")"
+                          --text "$(t "Préparation de l'espace Windows de « ${app_label} »…\nLa première fois, comptez une minute." \
+                                      "Preparing the Windows space for '${app_label}'…\nThe first time, allow a minute.")"
     fi
 
     marker="${prefix}/.auxinux-debut"
@@ -285,8 +295,8 @@ ${prefix}" 73
       # Ne plus annoncer « termine » quand Wine n'a rien pu lancer.
       zenity --error --no-wrap --title "Wine" \
         --text "$(t \
-          "« ${app_name} » n'a pas pu s'exécuter correctement (code ${status}).\n\nEssayez plutôt « Installer avec Bottles ». Détails techniques :\n${log}" \
-          "'${app_name}' could not run correctly (code ${status}).\n\nTry 'Install with Bottles' instead. Technical details:\n${log}")" 2>/dev/null
+          "« ${app_label} » n'a pas pu s'exécuter correctement (code ${status}).\n\nEssayez plutôt « Installer avec Bottles ». Détails techniques :\n${log}" \
+          "'${app_label}' could not run correctly (code ${status}).\n\nTry 'Install with Bottles' instead. Technical details:\n${log}")" 2>/dev/null
       exit 1
     elif [[ -n "${installed}" ]]; then
       zenity --info --no-wrap --title "$(t "Installation terminée" "Installation complete")" \
@@ -296,8 +306,8 @@ ${prefix}" 73
     else
       zenity --info --no-wrap --title "$(t "Terminé" "Done")" \
         --text "$(t \
-          "« ${app_name} » s'est terminé.\n\nS'il s'agissait d'un installateur, le programme installé apparaît dans le menu des applications, catégorie Wine." \
-          "'${app_name}' has finished.\n\nIf it was an installer, the installed program appears in the applications menu, Wine category.")" 2>/dev/null
+          "« ${app_label} » s'est terminé.\n\nS'il s'agissait d'un installateur, le programme installé apparaît dans le menu des applications, catégorie Wine." \
+          "'${app_label}' has finished.\n\nIf it was an installer, the installed program appears in the applications menu, Wine category.")" 2>/dev/null
     fi
     exit 0
     ;;

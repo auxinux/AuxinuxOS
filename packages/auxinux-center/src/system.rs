@@ -117,7 +117,11 @@ pub fn open_system_settings() {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
-        if spawned.is_ok() {
+        if let Ok(mut child) = spawned {
+            // Attendu dans son coin (pas de processus « defunct »).
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
             return;
         }
     }

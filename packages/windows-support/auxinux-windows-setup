@@ -80,7 +80,12 @@ for label in "${chosen[@]}"; do
 
     # Une installation Flatpak de plusieurs centaines de Mo sans retour visuel
     # passe pour un plantage: on garde une fenetre de progression ouverte.
+    # Chaque ligne est prefixee par « # » (texte d'avancement): sans prefixe,
+    # une ligne qui commence par un nombre est lue par zenity comme un
+    # pourcentage; a 100, --auto-close ferme la fenetre et flatpak meurt de
+    # SIGPIPE au milieu de l'installation (meme piege que l'assistant .exe).
     if ! flatpak install -y --noninteractive flathub "${id}" 2>&1 \
+      | sed -u 's/^/# /' \
       | zenity --progress --pulsate --auto-close --no-cancel \
                --title "${entry_label}" \
                --text "$(t "Installation de ${entry_label}…" "Installing ${entry_label}…")" 2>/dev/null; then

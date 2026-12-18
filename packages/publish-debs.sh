@@ -91,9 +91,18 @@ declare -A WANT=([auxi]="${VERSION}" [auxinux-center]="${VERSION}" [auxinuxos-ag
 declare -A FILE=([auxi]="auxi_${VERSION}_all.deb" [auxinux-center]="auxinux-center_${VERSION}_${ARCH}.deb" [auxinuxos-agent-update]="auxinuxos-agent-update_${VERSION}_all.deb")
 CANDIDATES=(auxi auxinux-center auxinuxos-agent-update)
 RELEASE="(non publiee)"
+
+# Un nom de fichier lu sur l'hote de construction (ls) finit dans des
+# commandes executees sur l'hote du DEPOT, celui qui tient la cle de
+# signature. Jamais sans controle: « auxinuxos-release_0.7.0+x$(cmd)_amd64.deb »
+# y executait cmd (audit du 2026-12-18).
+valid_deb_file() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9.+-]*_[0-9][0-9A-Za-z.+~-]*_(amd64|arm64|all)\.deb$ ]]
+}
 if [[ "${EDITION}" -eq 1 ]]; then
   RELEASE_DEB="$(ssh "${BUILD_HOST}" "cd '${REMOTE_DIR}' && ls auxinuxos-release_*_${ARCH}.deb auxinuxos-release_*_all.deb 2>/dev/null; true" | sort -V | tail -n1)"
   [[ -n "${RELEASE_DEB}" ]] || { echo "ERREUR: aucun auxinuxos-release_*_${ARCH}.deb dans ${BUILD_HOST}:${REMOTE_DIR}" >&2; exit 66; }
+  valid_deb_file "${RELEASE_DEB}" || { echo "ERREUR: nom de paquet inattendu sur ${BUILD_HOST}: ${RELEASE_DEB}" >&2; exit 65; }
   RELEASE="${RELEASE_DEB#auxinuxos-release_}"; RELEASE="${RELEASE%_*.deb}"
   WANT[auxinuxos-release]="${RELEASE}"; FILE[auxinuxos-release]="${RELEASE_DEB}"
   CANDIDATES+=(auxinuxos-release)
@@ -101,8 +110,10 @@ fi
 # Paquets en plus (--extra): nom et version lus DANS le fichier.
 for deb in "${EXTRA[@]}"; do
   [[ "${deb}" == */* ]] && { echo "--extra attend un nom de fichier du dossier, pas un chemin: ${deb}" >&2; exit 64; }
+  valid_deb_file "${deb}" || { echo "--extra: nom de paquet invalide: ${deb}" >&2; exit 64; }
   read -r name ver <<<"$(ssh "${BUILD_HOST}" "cd '${REMOTE_DIR}' && printf '%s %s' \"\$(dpkg-deb -f '${deb}' Package)\" \"\$(dpkg-deb -f '${deb}' Version)\"")"
   [[ -n "${ver:-}" ]] || { echo "ERREUR: ${deb} illisible sur ${BUILD_HOST}:${REMOTE_DIR}" >&2; exit 66; }
+  [[ "${name}" =~ ^[a-z0-9][a-z0-9.+-]*$ ]] || { echo "ERREUR: ${deb} annonce un nom de paquet invalide" >&2; exit 65; }
   WANT["${name}"]="${ver}"; FILE["${name}"]="${deb}"
   CANDIDATES+=("${name}")
 done
@@ -145,6 +156,13 @@ for pkg in "${PKGS[@]}"; do
   echo "    ${deb}: sha256 ${sha}"
 done
 
+if [[ "${#PKGS[@]}" -eq 0 ]]; then
+  # Tout est deja en ligne: ne pas relancer publish-repo.sh --deploy a vide.
+  echo
+  echo "Rien a publier: toutes les versions sont deja en ligne."
+  exit 0
+fi
+
 if [[ "${DEPLOY}" -ne 1 ]]; then
   echo
   echo "Verifications passees. Relancez avec --deploy pour publier."
@@ -168,7 +186,8 @@ for pkg in "${PKGS[@]}"; do
 done
 
 echo "==> Index, signature et deploiement (publish-repo.sh, suite APPS)"
-ssh "${REPO_HOST}" "cd '${PUB_DIR}' && ./publish-repo.sh ${ARGS[*]} --deploy"
+# Chaque argument est protege (%q): la ligne est relue par le shell distant.
+ssh "${REPO_HOST}" "cd '${PUB_DIR}' && ./publish-repo.sh $(printf '%q ' "${ARGS[@]}")--deploy"
 
 echo "==> Verification de l'index servi"
 INDEX="$(curl -fsS "${PACKAGES_URL}")"

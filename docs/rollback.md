@@ -52,13 +52,15 @@ disque** : c'est un gain de réactivité, pas seulement d'espace.
 
 ## Quand un instantané est créé
 
-- **Automatiquement, avant chaque transaction DEB**, quel que soit le chemin
-  emprunté : `auxi`, le centre de contrôle, `apt` réactivé, ou `dpkg` appelé
-  par un script tiers. L'instantané est posé par un hook branché sur dpkg
-  lui-même (`/etc/apt/apt.conf.d/80auxinux-snapshot` →
+- **Automatiquement, avant chaque transaction DEB qui passe par APT** :
+  `auxi`, le centre de contrôle, `apt`, `apt-get`, PackageKit. L'instantané est
+  posé par un hook d'APT (`/etc/apt/apt.conf.d/80auxinux-snapshot` →
   `/usr/lib/auxinux/apt-snapshot-hook`), et non plus par la commande `auxi`.
   Tant qu'il vivait dans `auxi`, la promesse était fausse pour tout autre point
   d'entrée. C'est le filet principal : l'utilisateur n'a rien à demander.
+  **Limite** : un `dpkg -i paquet.deb` lancé à la main ou par un script ne lit
+  pas la configuration d'APT et ne pose **aucun** instantané. Pour un `.deb`
+  local, préférer `sudo apt install ./paquet.deb`.
 - **Toutes les heures** (`snapper-timeline.timer`), pour les dégâts qui ne
   viennent pas d'une transaction de paquets.
 - **Manuellement**, avec `auxi snapshot`.

@@ -119,13 +119,40 @@ pub fn state() -> RecoveryState {
 /// des positions de colonnes: leur ordre et leur nombre ont change entre les
 /// versions de snapper, et un parseur positionnel afficherait des dates dans
 /// la colonne des descriptions sans jamais echouer franchement.
+///
+/// Les champs sont decoupes comme du CSV: snapper met entre guillemets un
+/// champ qui contient une virgule (« "Avant essai, pilote" », ou des donnees
+/// « "auxi=1, important=yes" »). Un simple decoupage aux virgules decalait
+/// alors toutes les colonnes suivantes: description tronquee, et un point de
+/// restauration d'AuxiNux pris pour un instantane ordinaire.
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                field.push('"');
+                chars.next();
+            }
+            '"' if quoted => quoted = false,
+            '"' if field.is_empty() => quoted = true,
+            ',' if !quoted => fields.push(std::mem::take(&mut field)),
+            _ => field.push(c),
+        }
+    }
+    fields.push(field);
+    fields
+}
+
 fn parse_csv(text: &str) -> Vec<Snapshot> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let Some(header) = lines.next() else {
         return Vec::new();
     };
-    let cols: Vec<&str> = header.split(',').map(|c| c.trim()).collect();
-    let idx = |name: &str| cols.iter().position(|c| *c == name);
+    let cols: Vec<String> = csv_fields(header).iter().map(|c| c.trim().to_string()).collect();
+    let idx = |name: &str| cols.iter().position(|c| c == name);
 
     let (i_num, i_type, i_date, i_desc, i_data, i_cleanup) = (
         idx("number"),
@@ -141,7 +168,7 @@ fn parse_csv(text: &str) -> Vec<Snapshot> {
 
     let mut out = Vec::new();
     for line in lines {
-        let f: Vec<&str> = line.split(',').collect();
+        let f = csv_fields(line);
         let get = |i: Option<usize>| {
             i.and_then(|i| f.get(i)).map(|s| s.trim().to_string()).unwrap_or_default()
         };
@@ -416,6 +443,22 @@ mod tests {
         assert_eq!(parse_df("Avail Size\n12 0\n"), None);
         assert_eq!(espace_lisible((41_234_567_890, 118_000_000_000)), "41,2 Go libres sur 118 Go");
         assert_eq!(espace_lisible((900_000_000, 64_000_000_000)), "0,9 Go libres sur 64,0 Go");
+    }
+
+    /// Audit du 2026-12-18: une virgule dans une description (snapper la met
+    /// entre guillemets) decalait toutes les colonnes suivantes.
+    #[test]
+    fn csv_parse_keeps_quoted_fields_whole() {
+        let csv = "number,type,date,description,cleanup,userdata\n\
+                   12,single,2026-12-01 09:00:00,\"Avant essai, pilote \"\"nvidia\"\"\",number,\"auxi=1, important=yes\"\n\
+                   13,single,2026-12-02 09:00:00,simple,timeline,\n";
+        let snaps = parse_csv(csv);
+        assert_eq!(snaps.len(), 2);
+        let s12 = snaps.iter().find(|s| s.number == 12).unwrap();
+        assert_eq!(s12.description, "Avant essai, pilote \"nvidia\"");
+        assert_eq!(s12.cleanup, "number");
+        assert!(s12.from_auxi, "les donnees ne sont plus lues dans la mauvaise colonne");
+        assert_eq!(csv_fields("a,,\"b,c\",d"), vec!["a", "", "b,c", "d"]);
     }
 
     #[test]

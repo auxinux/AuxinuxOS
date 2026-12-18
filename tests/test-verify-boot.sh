@@ -128,6 +128,22 @@ out="$(bash "${VERIFY}" "${T}" 2>&1)"; rc=$?
 check "sort en 1" "${rc}" "1"
 check "nomme la compression" "$(echo "${out}" | grep -c 'stocke COMPRESSE')" "1"
 check "donne la commande de correction" "$(echo "${out}" | grep -c 'compression none')" "1"
+# Un VRAI noyau compresse, c'est des centaines d'extents (128 Kio chacun), pas
+# une ligne. `filefrag | grep -q` sous pipefail: grep sortait au premier,
+# filefrag mourait de SIGPIPE, et le noyau etait declare en clair (audit du
+# 2026-12-18; 20 essais sur 20 avec 3000 lignes).
+cat > "${STUBS}/filefrag" <<'STUB'
+#!/bin/sh
+case "$*" in
+  *vmlinuz*) i=0; while [ "${i}" -lt 3000 ]; do
+      echo "   ${i}:        0..      31:      12345..     12376:     32:             encoded"
+      i=$((i + 1)); done ;;
+  *)         echo "   0:        0..    4095:      12345..     16440:   4096:" ;;
+esac
+STUB
+out="$(bash "${VERIFY}" "${T}" 2>&1)"; rc=$?
+check "3000 extents compresses: sort en 1" "${rc}" "1"
+check "3000 extents compresses: nomme la compression" "$(echo "${out}" | grep -c 'stocke COMPRESSE')" "1"
 rm -f "${STUBS}/filefrag"
 
 # --- Partition EFI -----------------------------------------------------------

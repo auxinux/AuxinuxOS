@@ -71,9 +71,15 @@ fi
 storage_is_plain() {
   f="$1"
   command -v filefrag >/dev/null 2>&1 || return 0   # sans outil, on ne juge pas
-  if filefrag -v "${f}" 2>/dev/null | grep -q "encoded"; then
-    return 1
-  fi
+  # La sortie est LUE EN ENTIER avant d'etre cherchee. `filefrag | grep -q`
+  # sous pipefail: grep sort au premier « encoded », filefrag meurt de SIGPIPE
+  # sur la suite, le tube rend 141 -- et un noyau compresse etait declare EN
+  # CLAIR (audit du 2026-12-18; un noyau compresse, c'est des centaines
+  # d'extents, bien plus que le tampon de filefrag).
+  extents="$(filefrag -v "${f}" 2>/dev/null)" || return 0
+  case "${extents}" in
+    *encoded*) return 1 ;;
+  esac
   return 0
 }
 
@@ -190,7 +196,8 @@ fi
 #     grub-fstest (paquet grub-common) execute le code de GRUB en espace
 #     utilisateur, sur le peripherique reel: chaque noyau et initrd designe par
 #     grub.cfg doit en ressortir identique, octet pour octet.
-BOOT_DEV="$(findmnt -no SOURCE -T "${prefix}/boot" 2>/dev/null | head -n1)"
+BOOT_DEV="$(findmnt -no SOURCE -T "${prefix}/boot" 2>/dev/null)" || BOOT_DEV=""
+BOOT_DEV="${BOOT_DEV%%$'\n'*}"
 BOOT_DEV="${BOOT_DEV%%\[*}"
 GRUB_FSTEST="${AUXINUX_GRUB_FSTEST:-grub-fstest}"
 if [ -s "${GRUB_CFG}" ] && command -v "${GRUB_FSTEST}" >/dev/null 2>&1 &&
@@ -249,7 +256,8 @@ efi_sfx_up="$(printf '%s' "${efi_sfx}" | tr '[:lower:]' '[:upper:]')"
 # soit le micrologiciel de l'hote qui les execute.
 EFI_SYSFS="${AUXINUX_EFI_SYSFS:-/sys/firmware/efi}"
 if [ -d "${EFI_SYSFS}" ]; then
-  root_uuid="$(findmnt -no UUID "${TARGET_ROOT}" 2>/dev/null | head -n1)"
+  root_uuid="$(findmnt -no UUID "${TARGET_ROOT}" 2>/dev/null)" || root_uuid=""
+  root_uuid="${root_uuid%%$'\n'*}"
   vendor=""
   fallback=""
   for d in "${ESP}"/EFI/*; do
@@ -285,7 +293,8 @@ if [ -d "${EFI_SYSFS}" ]; then
   fi
   # Le chemin de secours n'est pas bloquant: l'entree NVRAM suffit a la
   # plupart des machines. Mais son absence se dit.
-  if [ -n "${fallback}" ] && ls "${fallback}" 2>/dev/null | grep -qix "boot${efi_sfx}\\.efi" &&
+  fallback_files="$(ls "${fallback:-/nonexistent}" 2>/dev/null || true)"
+  if [ -n "${fallback}" ] && grep -qix "boot${efi_sfx}\\.efi" <<<"${fallback_files}" &&
      { [ -s "${fallback}/grub.cfg" ] || [ "${autonome}" -eq 1 ]; }; then
     ok "partition EFI: chemin de secours EFI/BOOT/BOOT${efi_sfx_up}.EFI complet"
   else

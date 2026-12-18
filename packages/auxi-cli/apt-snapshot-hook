@@ -4,10 +4,15 @@
 # POURQUOI UN HOOK APT ET NON `auxi`: la promesse « un instantane avant chaque
 # transaction DEB » n'etait tenue que par la commande `auxi`. Tout autre chemin
 # vers dpkg -- `apt` reactive par `auxi set apt=true`, PackageKit, le module
-# `packages` de Calamares, `dpkg` appele par un script tiers -- modifiait le
-# systeme SANS filet, alors que l'interface et la documentation affirmaient le
-# contraire. Le hook s'attache a dpkg lui-meme: le filet devient reel quel que
-# soit le point d'entree.
+# `packages` de Calamares -- modifiait le systeme SANS filet, alors que
+# l'interface et la documentation affirmaient le contraire. Le hook s'attache
+# a la bibliotheque d'APT: le filet devient reel pour tout ce qui passe par
+# elle (apt, apt-get, aptitude, PackageKit, auxi).
+#
+# LIMITE (audit du 2026-12-18): DPkg::Pre-Invoke est une option d'APT, pas de
+# dpkg. Un `dpkg -i paquet.deb` lance A LA MAIN ou par un script ne lit pas
+# apt.conf: il ne pose AUCUN instantane. La documentation disait le contraire.
+# Pour un .deb local: `sudo apt install ./paquet.deb`, qui passe par le hook.
 #
 # Appele par /etc/apt/apt.conf.d/80auxinux-snapshot:
 #   apt-snapshot-hook pre    (DPkg::Pre-Invoke)
@@ -25,10 +30,20 @@ SNAPPER_CONFIG="root"
 # remplaces par des stubs. Sans cela, le seul chemin qui porte reellement la
 # promesse « un instantane avant chaque transaction » ne serait couvert par
 # aucun test.
-SNAPPER_CONFIG_FILE="${AUXI_SNAPPER_CONFIG_FILE:-/etc/snapper/configs/${SNAPPER_CONFIG}}"
-STATE_FILE="${AUXI_SNAPSHOT_STATE:-/run/auxinux-apt-snapshot}"
-SNAPSHOT_OVERLAY_LOWER="${AUXI_SNAPSHOT_OVERLAY_LOWER:-/run/auxinux-snapshot/lower}"
-CMDLINE_FILE="${AUXI_CMDLINE_FILE:-/proc/cmdline}"
+#
+# JAMAIS EN ROOT: le hook tourne en root a chaque transaction, avec
+# l'environnement de qui a lance apt (`sudo -E`, env_keep). AUXI_SNAPSHOT_STATE
+# y designait un fichier que le hook SUPPRIME puis REECRIT.
+SNAPPER_CONFIG_FILE="/etc/snapper/configs/${SNAPPER_CONFIG}"
+STATE_FILE="/run/auxinux-apt-snapshot"
+SNAPSHOT_OVERLAY_LOWER="/run/auxinux-snapshot/lower"
+CMDLINE_FILE="/proc/cmdline"
+if [[ "${EUID}" -ne 0 ]]; then
+  SNAPPER_CONFIG_FILE="${AUXI_SNAPPER_CONFIG_FILE:-${SNAPPER_CONFIG_FILE}}"
+  STATE_FILE="${AUXI_SNAPSHOT_STATE:-${STATE_FILE}}"
+  SNAPSHOT_OVERLAY_LOWER="${AUXI_SNAPSHOT_OVERLAY_LOWER:-${SNAPSHOT_OVERLAY_LOWER}}"
+  CMDLINE_FILE="${AUXI_CMDLINE_FILE:-${CMDLINE_FILE}}"
+fi
 
 trap 'exit 0' ERR
 

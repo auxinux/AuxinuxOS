@@ -40,16 +40,67 @@ extra=0
 yes=0
 simulate=0
 skip=0
+
+# Valeur d'une option booleenne d'apt (--assume-yes=false, -o ...=0).
+truthy() {
+  case "${1,,}" in
+    0|no|false|off|without|disable) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# `-o Cle=Valeur`: les formes longues de -y et de -s. Une simulation prise pour
+# une vraie mise a jour INSTALLERAIT ce qu'on demandait seulement de montrer
+# (audit du 2026-12-18: `apt-get -qs upgrade`, `apt -o APT::Get::Simulate=1
+# upgrade` lancaient `auxi os upgrade`).
+config_option() {
+  local key="${1%%=*}" value=""
+  [[ "$1" != *=* ]] || value="${1#*=}"
+  case "${key,,}" in
+    apt::get::assume-yes)
+      if truthy "${value}"; then yes=1; else yes=0; fi ;;
+    apt::get::simulate|apt::get::download-only|apt::get::print-uris|apt::get::dry-run|apt::get::just-print|apt::get::recon|apt::get::no-act)
+      if truthy "${value}"; then simulate=1; fi ;;
+  esac
+}
+
 for arg in "$@"; do
+  if [[ "${skip}" -eq 2 ]]; then skip=0; config_option "${arg}"; continue; fi
   if [[ "${skip}" -eq 1 ]]; then skip=0; continue; fi
   case "${arg}" in
-    -y|--yes|--assume-yes) yes=1 ;;
+    --yes|--assume-yes) yes=1 ;;
+    --yes=*|--assume-yes=*)
+      if truthy "${arg#*=}"; then yes=1; else yes=0; fi ;;
+    --no-yes|--no-assume-yes) yes=0 ;;
     # Simulation, telechargement seul: rien n'est installe, apt les fait lui-meme.
-    -s|--simulate|--just-print|--dry-run|--recon|--no-act|-d|--download-only|--print-uris) simulate=1 ;;
+    --simulate|--just-print|--dry-run|--recon|--no-act|--download-only|--print-uris) simulate=1 ;;
+    --simulate=*|--just-print=*|--dry-run=*|--recon=*|--no-act=*|--download-only=*|--print-uris=*)
+      if truthy "${arg#*=}"; then simulate=1; fi ;;
     # Options suivies d'une valeur (-o Debug::NoLocking=1): la valeur n'est pas
     # la commande.
-    -o|-c|-t|--option|--config-file|--target-release|-a|--host-architecture) skip=1 ;;
-    -*) ;;
+    --option) skip=2 ;;
+    --option=*) config_option "${arg#*=}" ;;
+    --config-file|--target-release|--host-architecture|--default-release|--solver|--planner) skip=1 ;;
+    --*) ;;
+    # Options courtes, seules ou GROUPEES (-qy, -su, -yqq): chaque lettre
+    # compte. -o, -c, -t et -a prennent une valeur: le reste du groupe
+    # (-oCle=Valeur) ou l'argument suivant.
+    -?*)
+      letters="${arg#-}"
+      while [[ -n "${letters}" ]]; do
+        letter="${letters:0:1}"
+        letters="${letters:1}"
+        case "${letter}" in
+          y) yes=1 ;;
+          s|d) simulate=1 ;;
+          o)
+            if [[ -n "${letters}" ]]; then config_option "${letters}"; else skip=2; fi
+            letters="" ;;
+          c|t|a)
+            [[ -n "${letters}" ]] || skip=1
+            letters="" ;;
+        esac
+      done ;;
     *) if [[ -z "${subcmd}" ]]; then subcmd="${arg}"; else extra=1; fi ;;
   esac
 done

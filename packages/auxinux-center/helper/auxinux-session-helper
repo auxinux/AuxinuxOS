@@ -74,9 +74,16 @@ case "$1" in
   remove-plasma)
     # Jamais depuis une session Plasma ouverte: elle s'effondrerait sous
     # l'utilisateur. Le centre desactive deja le bouton dans ce cas.
-    if loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}' \
-        | xargs -r -I{} loginctl show-session {} -p Desktop --value 2>/dev/null \
-        | grep -qix kde; then
+    # La liste est lue EN ENTIER avant d'etre cherchee: avec `pipefail`, un
+    # `... | grep -q` rendait « faux » des qu'une commande en amont echouait
+    # (session fermee entre la liste et sa lecture, ou SIGPIPE quand grep
+    # sort a la premiere ligne trouvee) -- et Plasma etait retire SOUS une
+    # session Plasma ouverte (audit du 2026-12-18).
+    desktops=""
+    for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+      desktops+="$(loginctl show-session "${sid}" -p Desktop --value 2>/dev/null || true)"$'\n'
+    done
+    if grep -qix kde <<<"${desktops}"; then
       echo "auxinux-session-helper: une session KDE Plasma est ouverte; fermez-la avant de retirer Plasma." >&2
       exit 65
     fi

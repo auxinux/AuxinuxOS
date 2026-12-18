@@ -24,13 +24,24 @@ const MAX_DEB_RESULTS: usize = 60;
 /// means no shell injection, but an id starting with `-` would be read as an
 /// apt/flatpak option. Accept only a plain package name or Flatpak app-id
 /// and never a leading dash.
+///
+/// Un paquet DEB peut porter son architecture (« liblzma5:i386 », tel que le
+/// liste la simulation d'apt): sans elle, la mise a jour d'un paquet i386
+/// (Wine, Steam) etait refusee comme « identifiant invalide ».
 fn is_safe_app_id(id: &str) -> bool {
-    !id.is_empty()
+    let (name, arch) = match id.split_once(':') {
+        Some((n, a)) => (n, Some(a)),
+        None => (id, None),
+    };
+    !name.is_empty()
         && id.len() <= 255
-        && !id.starts_with('-')
-        && id
+        && !name.starts_with('-')
+        && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+        && arch.is_none_or(|a| {
+            !a.is_empty() && a.len() <= 16 && a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
 }
 
 /// Colonnes d'une ligne de `flatpak ... --columns=application,...`, ou `None`
@@ -77,7 +88,11 @@ fn flatpak_matches_deb(app: &AppEntry, deb_name: &str) -> bool {
     let deb = deb_name.to_lowercase();
     let id = app.id.to_lowercase();
     let name = app.name.to_lowercase();
-    name == deb || id.rsplit('.').next().map(|s| s == deb).unwrap_or(false) || id.ends_with(&deb)
+    // Le nom, ou le DERNIER segment de l'identifiant (org.videolan.VLC ->
+    // vlc). Pas une simple fin de chaine: le paquet « code » se fondait dans
+    // la fiche de org.gnome.Geocode, « shell » dans celle de n'importe quel
+    // « ...Shell », et le bouton DEB de cette fiche installait autre chose.
+    name == deb || id.rsplit('.').next().map(|s| s == deb).unwrap_or(false)
 }
 
 /// Ensembles des applications deja installees: identifiants Flatpak d'un cote,
@@ -360,21 +375,34 @@ pub fn list_installed_with(on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
 }
 
 /// Construit une table {nom-de-fichier-.desktop-sans-extension -> paquet} via
-/// une seule invocation `dpkg -S` sur le dossier des applications.
+/// une seule invocation `dpkg -S`.
+///
+/// Le motif porte sur les FICHIERS (c'est dpkg qui l'interprete, pas un
+/// shell). Avec le dossier seul, dpkg repondait une ligne -- « paquet1,
+/// paquet2, ...: /usr/share/applications » -- et la table restait VIDE: une
+/// application installee portait le nom de son fichier .desktop
+/// (« org.kde.dolphin ») au lieu de son paquet (« dolphin »), et la retirer
+/// ou la mettre a jour echouait (audit du 2026-12-18).
 fn desktop_package_map() -> std::collections::HashMap<String, String> {
+    // Code 1 quand un seul motif ne trouve rien: la sortie reste bonne.
+    parse_dpkg_search(&run("dpkg", &["-S", "/usr/share/applications/*.desktop"]).stdout)
+}
+
+/// Sortie de `dpkg -S`: « paquet1, paquet2: /chemin/foo.desktop ».
+fn parse_dpkg_search(stdout: &str) -> std::collections::HashMap<String, String> {
     let mut map = std::collections::HashMap::new();
-    let out = run("dpkg", &["-S", "/usr/share/applications/"]);
-    if out.ok {
-        for line in out.stdout.lines() {
-            // Format: "pkg1, pkg2: /usr/share/applications/foo.desktop"
-            if let Some((pkgs, path)) = line.split_once(": ") {
-                if path.ends_with(".desktop") {
-                    if let Some(stem) = std::path::Path::new(path.trim()).file_stem() {
-                        let pkg = pkgs.split(',').next().unwrap_or(pkgs).trim().to_string();
-                        map.insert(stem.to_string_lossy().to_string(), pkg);
-                    }
-                }
-            }
+    for line in stdout.lines() {
+        let Some((pkgs, path)) = line.split_once(": ") else { continue };
+        let path = path.trim();
+        if !path.starts_with('/') || !path.ends_with(".desktop") {
+            continue;
+        }
+        let Some(stem) = std::path::Path::new(path).file_stem() else { continue };
+        // « paquet:amd64 » sur un systeme multi-architecture.
+        let pkg = pkgs.split(',').next().unwrap_or(pkgs).trim();
+        let pkg = pkg.split(':').next().unwrap_or(pkg);
+        if !pkg.is_empty() && !pkg.contains(' ') {
+            map.insert(stem.to_string_lossy().to_string(), pkg.to_string());
         }
     }
     map
@@ -511,6 +539,20 @@ fn flathub_details(id: &str) -> Option<AppDetails> {
     })
 }
 
+/// Valeur d'un champ « Description: » ou « Description-fr: » (apt-cache show
+/// donne la description TRADUITE sous ce second nom: en session francaise, la
+/// fiche d'un paquet DEB restait sans resume ni description).
+fn description_field(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("Description")?;
+    let (lang, value) = rest.split_once(':')?;
+    let lang_ok = lang.is_empty()
+        || lang
+            .strip_prefix('-')
+            // « Description-md5: » est un condensat, pas un texte.
+            .is_some_and(|l| !l.is_empty() && l != "md5" && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    lang_ok.then_some(value)
+}
+
 fn deb_details(id: &str) -> AppDetails {
     let out = run(apt_cache_bin(), &["show", id]);
     let mut summary = String::new();
@@ -520,7 +562,7 @@ fn deb_details(id: &str) -> AppDetails {
     if out.ok {
         let mut in_desc = false;
         for line in out.stdout.lines() {
-            if let Some(rest) = line.strip_prefix("Description:") {
+            if let Some(rest) = description_field(line) {
                 if summary.is_empty() {
                     summary = rest.trim().to_string();
                 }
@@ -605,10 +647,12 @@ fn flatpak_status(id: &str) -> AppStatus {
     if !info.ok {
         return AppStatus { installed: false, update_available: false };
     }
-    let installed_commit = line_value(&info.stdout, "Commit:");
-    let remote = run("flatpak", &["remote-info", "flathub", id]);
+    // --show-commit: le condensat seul. Le libelle « Commit: » de la sortie
+    // complete est traduit: en session francaise, il n'etait jamais trouve.
+    let installed_commit = run("flatpak", &["info", "--show-commit", id]).stdout.trim().to_string();
+    let remote = run("flatpak", &["remote-info", "--show-commit", "flathub", id]);
     let update_available = if remote.ok {
-        let rc = line_value(&remote.stdout, "Commit:");
+        let rc = remote.stdout.trim();
         !rc.is_empty() && !installed_commit.is_empty() && rc != installed_commit
     } else {
         false
@@ -622,7 +666,7 @@ fn deb_status(id: &str) -> AppStatus {
     if !installed {
         return AppStatus { installed: false, update_available: false };
     }
-    let pol = run(apt_cache_bin(), &["policy", id]);
+    let pol = crate::util::run_c(apt_cache_bin(), &["policy", id]);
     let inst = line_value(&pol.stdout, "Installed:");
     let cand = line_value(&pol.stdout, "Candidate:");
     let update_available = !inst.is_empty() && inst != "(none)" && !cand.is_empty() && cand != inst;
@@ -713,6 +757,39 @@ pub fn list_updates() -> Vec<AppEntry> {
 /// `list_updates`, en annoncant chaque etape a `on_stage`. L'interrogation de
 /// Flathub passe par le reseau: c'est l'etape qui faisait croire a un gel.
 pub fn list_updates_with(on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
+    scan_updates_with(on_stage).entries
+}
+
+/// Resultat d'une recherche de mises a jour, avec ce qui n'a PAS pu etre
+/// verifie. Une liste vide ne veut « a jour » que si les deux recherches ont
+/// abouti: apt en panne (source illisible, base verrouillee) ou Flathub
+/// injoignable donnaient « le système est à jour » (audit du 2026-12-18).
+pub struct UpdateScan {
+    pub entries: Vec<AppEntry>,
+    pub flatpak_ok: bool,
+    pub deb_ok: bool,
+}
+
+impl UpdateScan {
+    /// Ce qui n'a pas pu etre verifie, en clair; None si tout a abouti.
+    pub fn warning(&self) -> Option<String> {
+        match (self.deb_ok, self.flatpak_ok) {
+            (true, true) => None,
+            (false, true) => Some(
+                "La recherche des mises à jour du système a échoué (dépôt illisible ou \
+                 installation interrompue). Santé > « Vérifier l'intégrité » en donne la cause."
+                    .into(),
+            ),
+            (true, false) => Some("Les applications Flatpak n'ont pas pu être vérifiées (Flathub injoignable).".into()),
+            (false, false) => Some(
+                "Aucune mise à jour n'a pu être vérifiée: ni le système (apt), ni les applications (Flathub)."
+                    .into(),
+            ),
+        }
+    }
+}
+
+pub fn scan_updates_with(on_stage: &mut dyn FnMut(&str)) -> UpdateScan {
     let mut entries: Vec<AppEntry> = Vec::new();
 
     // Flatpak apps with a newer commit on their remote.
@@ -774,7 +851,7 @@ pub fn list_updates_with(on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
         }
     }
 
-    entries
+    UpdateScan { entries, flatpak_ok: fp.ok, deb_ok: apt_get_sim.ok }
 }
 
 /// Ligne « Inst » d'une simulation apt qui MET A JOUR un paquet installe:
@@ -809,6 +886,75 @@ fn apt_get_bin() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit du 2026-12-18: `dpkg -S /usr/share/applications/` rendait UNE
+    /// ligne, pour le dossier, et la table restait vide.
+    #[test]
+    fn a_failed_update_search_is_never_called_up_to_date() {
+        let scan = |deb_ok, flatpak_ok| UpdateScan { entries: vec![], deb_ok, flatpak_ok };
+        assert!(scan(true, true).warning().is_none());
+        assert!(scan(false, true).warning().unwrap().contains("système"));
+        assert!(scan(true, false).warning().unwrap().contains("Flatpak"));
+        assert!(scan(false, false).warning().is_some());
+    }
+
+    #[test]
+    fn desktop_files_are_mapped_to_their_package() {
+        let out = "dolphin: /usr/share/applications/org.kde.dolphin.desktop\n\
+                   vlc:amd64: /usr/share/applications/vlc.desktop\n\
+                   kde-cli-tools, kio: /usr/share/applications/org.kde.kioclient.desktop\n\
+                   diversion by auxi from: /usr/bin/apt\n\
+                   vim-common, btop, python3.13: /usr/share/applications\n";
+        let map = parse_dpkg_search(out);
+        assert_eq!(map.get("org.kde.dolphin").map(String::as_str), Some("dolphin"));
+        assert_eq!(map.get("vlc").map(String::as_str), Some("vlc"), "architecture retiree");
+        assert_eq!(map.get("org.kde.kioclient").map(String::as_str), Some("kde-cli-tools"));
+        assert_eq!(map.len(), 3, "ni la ligne du dossier, ni un detournement");
+    }
+
+    #[test]
+    fn package_ids_may_carry_an_architecture_but_never_an_option() {
+        assert!(is_safe_app_id("org.videolan.VLC"));
+        assert!(is_safe_app_id("libstdc++6"));
+        assert!(is_safe_app_id("liblzma5:i386"));
+        assert!(!is_safe_app_id("-oAPT::X=1"));
+        assert!(!is_safe_app_id("vlc:"));
+        assert!(!is_safe_app_id(":i386"));
+        assert!(!is_safe_app_id("vlc:i386:x"));
+        assert!(!is_safe_app_id("vlc:../x"));
+        assert!(!is_safe_app_id("vlc firefox"));
+        assert!(!is_safe_app_id(""));
+    }
+
+    #[test]
+    fn translated_description_fields_are_read() {
+        assert_eq!(description_field("Description: media player"), Some(" media player"));
+        assert_eq!(description_field("Description-fr: lecteur multimédia"), Some(" lecteur multimédia"));
+        assert_eq!(description_field("Description-pt_BR: x"), Some(" x"));
+        assert_eq!(description_field("Description-md5: 0123abcd"), None, "un condensat n'est pas un resume");
+        assert_eq!(description_field("Descriptionnaire: x"), None);
+        assert_eq!(description_field("Depends: a"), None);
+    }
+
+    #[test]
+    fn a_deb_package_only_joins_the_flatpak_card_of_the_same_application() {
+        let card = |id: &str, name: &str| AppEntry {
+            id: id.into(),
+            name: name.into(),
+            summary: String::new(),
+            version: String::new(),
+            sources: vec![SOURCE_FLATHUB.into()],
+            default_source: SOURCE_FLATHUB.into(),
+            icon: String::new(),
+            deb_name: None,
+            installed_flathub: false,
+            installed_deb: false,
+        };
+        assert!(flatpak_matches_deb(&card("org.videolan.VLC", "VLC"), "vlc"));
+        assert!(flatpak_matches_deb(&card("org.mozilla.firefox", "Firefox"), "firefox"));
+        assert!(!flatpak_matches_deb(&card("org.gnome.Geocode", "Geocode"), "code"));
+        assert!(!flatpak_matches_deb(&card("com.example.PowerShell", "PowerShell"), "shell"));
+    }
 
     #[test]
     fn simulated_upgrade_lists_only_installed_packages() {

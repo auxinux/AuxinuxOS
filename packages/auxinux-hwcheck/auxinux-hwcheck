@@ -180,6 +180,14 @@ done
 
 # --- Sortie -----------------------------------------------------------------
 if [ "${JSON}" -eq 1 ]; then
+  # Les chaines venues du materiel (nom du processeur, moteur de rendu) sont
+  # echappees: un guillemet ou une barre oblique inverse rendait le JSON
+  # illisible pour l'installateur.
+  json_str() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+  cpu_model=$(json_str "${cpu_model}")
+  gpu_renderer=$(json_str "${gpu_renderer}")
+  gpu_drivers=$(json_str "${gpu_drivers}")
+  disk_name=$(json_str "${disk_name}")
   printf '{\n'
   printf '  "ram_gib": %s, "ram_verdict": "%s",\n' "${ram_gib}" "${ram_v}"
   printf '  "cpu_cores": %s, "cpu_model": "%s", "cpu_verdict": "%s",\n' "${cpu_cores}" "${cpu_model}" "${cpu_v}"

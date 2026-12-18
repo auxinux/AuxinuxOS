@@ -242,4 +242,10 @@ sudo rm -f "${ROOTFS}/etc/apt/sources.list.d/brave-browser-release.sources" \
   "${ROOTFS}/etc/apt/sources.list.d/brave-browser-release.sources.disabled" \
   "${ROOTFS}/usr/share/keyrings/brave-browser-archive-keyring.gpg"
 
-sudo chroot "${ROOTFS}" apt-get update
+# Le vrai apt-get: sur un rootfs reutilise, /usr/bin/apt-get est le wrapper
+# d'auxi, qui renvoie `update` vers auxi.
+APT_GET_BIN="apt-get"
+if sudo test -x "${ROOTFS}/usr/lib/auxinux/apt-real/apt-get"; then
+  APT_GET_BIN="/usr/lib/auxinux/apt-real/apt-get"
+fi
+sudo chroot "${ROOTFS}" "${APT_GET_BIN}" update

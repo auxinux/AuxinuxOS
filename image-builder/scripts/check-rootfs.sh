@@ -141,6 +141,7 @@ need_exec /etc/initramfs-tools/hooks/auxinux-snapshot-overlay \
 # Noyau qui ne demarre pas du tout (0.7.0): GRUB compte les essais sur la
 # partition EFI et se replie sur le dernier noyau qui a marche.
 need_exec /usr/lib/auxinux/auxinux-bootcount "un noyau qui ne demarre pas bloquerait la machine"
+need_exec /usr/lib/auxinux/auxinux-fix-owners "auxi check ne verrait pas des dossiers du systeme au nom d'un compte ordinaire"
 need_exec /etc/grub.d/09_auxinux_bootcount "GRUB ne compterait pas les demarrages rates"
 need_exec /etc/kernel/postinst.d/zz-auxinux-bootcount "un nouveau noyau ne serait jamais retente apres un repli"
 need_setting /etc/default/grub.d/51-auxinux-panic.cfg 'panic=10' \
@@ -733,6 +734,41 @@ refuse_file /etc/xdg/autostart/auxinux-install.desktop \
   "l'installateur s'ouvrirait par-dessus l'ecran d'accueil, deux fenetres empilees"
 
 echo "-- Compte live"
+echo "-- Proprietaires et droits (audit du 2026-12-18)"
+# Les ISO jusqu'a la 0.7.0 livraient /, /etc et /usr au nom de l'UID du compte
+# de construction (rsync -a des overlays): le premier compte de la machine
+# installee en heritait, et devenait root sans mot de passe. Rien ne le
+# signalait: l'image demarrait et s'installait normalement.
+for d in / /etc /usr /usr/share /usr/share/applications /etc/default /etc/xdg \
+         /etc/xdg/autostart /etc/auxinux /usr/bin /usr/lib /boot /var; do
+  if sudo test -d "${ROOTFS}${d}"; then
+    got="$(sudo stat -c '%u:%g %a' "${ROOTFS}${d}")"
+    if [[ "${got}" == "0:0 755" ]]; then ok "${d} appartient a root (755)"
+    else fail "${d} est en '${got}' au lieu de '0:0 755' — un compte ordinaire pourrait modifier le systeme"; fi
+  fi
+done
+# Aucun fichier du systeme au nom d'un compte ou d'un GROUPE ordinaire (1000 a
+# 59999: celui du compte de construction, qui sera celui du premier
+# utilisateur). -quit apres le cinquieme: pas de `| head`, qui tuerait find
+# (SIGPIPE) et, sous pipefail, ferait passer une liste pleine pour un echec.
+cinq_premiers() { awk 'NR <= 5 { printf "%s ", $0 }'; }
+etrangers="$(sudo find "${ROOTFS}" -xdev \( -path "${ROOTFS}/proc" -o -path "${ROOTFS}/sys" -o -path "${ROOTFS}/dev" \) -prune \
+  -o \( \( -uid +999 -uid -60000 \) -o \( -gid +999 -gid -60000 \) \) -print 2>/dev/null | sed "s|^${ROOTFS}\$|/|; s|^${ROOTFS}/|/|" | cinq_premiers)"
+if [[ -z "${etrangers}" ]]; then ok "aucun fichier au nom d'un compte ou d'un groupe ordinaire"
+else fail "fichiers au nom d'un compte ou d'un groupe ordinaire (UID de construction ?): ${etrangers}"; fi
+# Ecriture pour TOUS dans /etc et /usr, hors liens et repertoires « sticky ».
+# L'ecriture pour le groupe n'est pas controlee ici: Debian livre /usr/local
+# en root:staff 2775, et un groupe ordinaire est deja refuse ci-dessus.
+ouverts="$(sudo find "${ROOTFS}/etc" "${ROOTFS}/usr" -xdev -not -type l -perm /002 -not -perm -1000 -print 2>/dev/null | sed "s|^${ROOTFS}\$|/|; s|^${ROOTFS}/|/|" | cinq_premiers)"
+if [[ -z "${ouverts}" ]]; then ok "rien d'inscriptible par tous dans /etc et /usr"
+else fail "inscriptible par tous: ${ouverts}"; fi
+refuse_file /usr/sbin/policy-rc.d "aucun service ne demarrerait a l'installation d'un paquet sur le systeme installe"
+if sudo test -f "${ROOTFS}/etc/resolv.conf" && ! sudo test -L "${ROOTFS}/etc/resolv.conf" && sudo test -s "${ROOTFS}/etc/resolv.conf"; then
+  fail "/etc/resolv.conf n'est pas vide — c'est celui de l'hote de construction (resolveur prive publie dans l'ISO)"
+else
+  ok "/etc/resolv.conf ne porte pas le resolveur de l'hote de construction"
+fi
+
 live_uid="$(sudo env LC_ALL=C chroot "${ROOTFS}" id -u auxinux 2>/dev/null || true)"
 if [[ "${live_uid}" == "60000" ]]; then
   ok "compte live a l'UID 60000"

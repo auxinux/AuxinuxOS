@@ -253,7 +253,14 @@ fn spawn(cmd: &str, args: &[&str]) -> ActionResult {
         .stderr(Stdio::null())
         .spawn()
     {
-        Ok(_) => ActionResult::ok(""),
+        Ok(mut child) => {
+            // Attendu dans son coin: sans cela, chaque application lancee
+            // restait en processus « defunct » jusqu'a la fermeture du centre.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            ActionResult::ok("")
+        }
         Err(e) => ActionResult::err(format!("{cmd} : {e}")),
     }
 }

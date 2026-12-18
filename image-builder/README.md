@@ -75,8 +75,10 @@ qui ne sont pas ceux dont la machine recevra ses mises à jour.
 
 Les ressources graphiques sont versionnées. Les caches
 et ISO ne le sont pas. Les empreintes des téléchargements sont définies dans
-`scripts/configure-apt-sources.sh` ; `rustup-init` est épinglé à la première
-construction dans `rustup-init.sha256`, à côté du cache COSMIC.
+`scripts/configure-apt-sources.sh`. Dans le conteneur de construction
+(`ci/build-iso-in-container.sh`), `rustup-init` est téléchargé puis vérifié
+avant d’être exécuté : contre `RUSTUP_INIT_SHA256` si cette variable est
+donnée, sinon contre le condensat publié à côté par rust-lang.org.
 
 Avant la compression du squashfs, `scripts/check-rootfs.sh` vérifie que chaque
 fonction annoncée est réellement présente dans l’image et **interrompt la

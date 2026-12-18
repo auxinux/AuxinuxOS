@@ -1,9 +1,23 @@
 #!/bin/sh
 set -e
 case "$1" in
-  remove|abort-install|disappear)
+  remove|disappear)
     dpkg-divert --package auxinuxos-release --remove --rename \
       --divert /usr/lib/os-release.debian /usr/lib/os-release
+    ;;
+  abort-install)
+    # Premiere installation interrompue: le preinst a COPIE os-release sous le
+    # nom detourne (--no-rename), les deux fichiers existent. --rename refuse
+    # alors (« would overwrite »), le postrm sortait en erreur et dpkg ne
+    # pouvait plus defaire l'installation (audit du 2026-12-18).
+    if [ -e /usr/lib/os-release ] && [ -e /usr/lib/os-release.debian ]; then
+      rm -f /usr/lib/os-release.debian
+      dpkg-divert --package auxinuxos-release --remove --no-rename \
+        --divert /usr/lib/os-release.debian /usr/lib/os-release
+    else
+      dpkg-divert --package auxinuxos-release --remove --rename \
+        --divert /usr/lib/os-release.debian /usr/lib/os-release
+    fi
     ;;
 esac
 exit 0

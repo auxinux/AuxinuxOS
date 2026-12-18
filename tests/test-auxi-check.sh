@@ -266,6 +266,72 @@ unset AUXI_NOTICE_ALWAYS
 rm -f "${WORK}/apt/sources.list.d/autre.list"
 rm -f "${WORK}/apt/sources.list.d/docker.sources" "${WORK}/apt/sources.list.d/netbird.list"
 
+echo "== 10. Dossiers du systeme au nom d'un compte ordinaire (audit du 2026-12-18) =="
+# Le correcteur livre par auxinuxos-release, remplace par un stub: `check`
+# liste les dossiers tant que OWNERS_BAD existe, `repair` le retire.
+OWNERS_BAD="${WORK}/owners-bad"
+cat >"${WORK}/fix-owners" <<STUB
+#!/usr/bin/env bash
+echo "fix-owners \$*" >>"${CALLS}"
+case "\$1" in
+  check) if [[ -e "${OWNERS_BAD}" ]]; then printf '/\n/etc\n/usr\n'; exit 1; fi ;;
+  repair) rm -f "${OWNERS_BAD}" ;;
+esac
+exit 0
+STUB
+chmod +x "${WORK}/fix-owners"
+FIX_OWNERS="${WORK}/fix-owners"
+reset_state
+run run_check --porcelain
+check "systeme sain: ligne ok" "$(line proprietaires | cut -f1)" "ok"
+check "systeme sain: sort en 0" "${rc}" "0"
+: >"${OWNERS_BAD}"
+run run_check --porcelain
+check "signale en critique, dossiers nommes" "$(line proprietaires | cut -f1,4)" $'critique\tn\'appartiennent pas à l\'administrateur (root): / /etc /usr'
+check "reparable" "$(tail -n1 <<<"${out}")" $'reparable\toui'
+check "sort en 1" "${rc}" "1"
+run run_repair
+check "repair sort en 0" "${rc}" "0"
+has "instantane avant" "snapper -c root create"
+has "correcteur appele" "fix-owners repair"
+check "correcteur AVANT les paquets" "$(grep -vE '^(apt-get update|snapper|fix-owners check)' "${CALLS}" | head -n1)" "fix-owners repair"
+run run_check --porcelain
+check "apres reparation: ok" "$(line proprietaires | cut -f1)" "ok"
+# Sans le correcteur (auxinuxos-release anterieur): aucune ligne, rien ne casse.
+FIX_OWNERS="${WORK}/absent"
+run run_check --porcelain
+check "correcteur absent: pas de ligne" "$(line proprietaires)" ""
+check "correcteur absent: sort en 0" "${rc}" "0"
+
+echo "== 11. BIOS: grub-pc apprend ou GRUB est installe (audit du 2026-12-18) =="
+# Sans reponse a grub-pc/install_devices, le postinst de grub-pc sort en
+# erreur a sa premiere mise a jour hors terminal.
+GRUB_PC_CORE="${WORK}/core.img"
+DEBCONF_VALUE=""
+debconf-show() { printf '  grub-pc/install_devices_empty: false\n* grub-pc/install_devices: %s\n' "${DEBCONF_VALUE}"; }
+debconf-set-selections() { echo "debconf-set-selections $(cat)" >>"${CALLS}"; }
+findmnt() { echo '/dev/mapper/auxinux-racine[/@]'; }
+LSBLK_OUT=$'/dev/mapper/auxinux-racine crypt\n/dev/sdz3 part\n/dev/sdz disk'
+lsblk() { printf '%s\n' "${LSBLK_OUT}"; }
+reset_state
+run grub_pc_devices
+lacks "sans GRUB BIOS (UEFI): rien" "debconf-set-selections"
+: >"${GRUB_PC_CORE}"
+run grub_pc_devices
+lacks "grub-pc absent: rien" "debconf-set-selections"
+STATE[grub-pc]="2.12-9 2.12-9"
+run grub_pc_devices
+has "disque de la racine (sous LUKS) enregistre" "debconf-set-selections grub-pc grub-pc/install_devices multiselect /dev/sdz"
+DEBCONF_VALUE="/dev/disk/by-id/ata-X"
+run grub_pc_devices
+lacks "reponse deja presente: jamais remplacee" "debconf-set-selections"
+DEBCONF_VALUE=""
+LSBLK_OUT=$'/dev/md0 raid1\n/dev/sdy disk\n/dev/sdz disk'
+run grub_pc_devices
+lacks "plusieurs disques: on ne devine pas" "debconf-set-selections"
+check "et rien n'echoue" "${rc}" "0"
+unset -f debconf-show debconf-set-selections findmnt lsblk
+
 if [[ "${fail}" -eq 0 ]]; then
   echo "test-auxi-check: OK"
 else

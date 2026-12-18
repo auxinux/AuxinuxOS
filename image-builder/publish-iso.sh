@@ -128,10 +128,19 @@ if [[ "${RELINK}" -eq 1 ]]; then
     exit 73
   fi
   echo "==> Deja publiee, identique: seuls la fiche et les liens fixes seront refaits"
-elif ssh "${REPO_HOST}" "test -e '${REPO_DIR}/${PUBLISH_NAME}'"; then
-  echo "ERREUR: ${PUBLISH_NAME} existe deja sur le depot." >&2
-  echo "  Choisissez un autre nom (--name) plutot que d'ecraser une ISO publiee." >&2
-  exit 73
+else
+  # Trois reponses, pas deux: un echec de ssh (255) passait pour « absente »,
+  # et le renommage final ecrasait alors une ISO deja publiee.
+  existe=0
+  ssh "${REPO_HOST}" "test -e '${REPO_DIR}/${PUBLISH_NAME}'" || existe=$?
+  if [[ "${existe}" -eq 0 ]]; then
+    echo "ERREUR: ${PUBLISH_NAME} existe deja sur le depot." >&2
+    echo "  Choisissez un autre nom (--name) plutot que d'ecraser une ISO publiee." >&2
+    exit 73
+  elif [[ "${existe}" -ne 1 ]]; then
+    echo "ERREUR: ${REPO_HOST} injoignable (ssh ${existe}): impossible de verifier que ${PUBLISH_NAME} n'existe pas." >&2
+    exit 69
+  fi
 fi
 
 # Fiche de l'ISO, tiree de son squashfs SUR l'hote de build (lecture a
@@ -176,7 +185,8 @@ fi
 echo "==> Publication (renommage atomique) + fichier .sha256"
 ssh "${REPO_HOST}" "
   set -e
-  mv '${REPO_DIR}/.${PUBLISH_NAME}.part' '${REPO_DIR}/${PUBLISH_NAME}'
+  mv -n '${REPO_DIR}/.${PUBLISH_NAME}.part' '${REPO_DIR}/${PUBLISH_NAME}'
+  test ! -e '${REPO_DIR}/.${PUBLISH_NAME}.part'
   chmod 0664 '${REPO_DIR}/${PUBLISH_NAME}'
   printf '%s  %s\n' '${SHA_SRC}' '${PUBLISH_NAME}' > '${REPO_DIR}/${PUBLISH_NAME}.sha256'
   chmod 0664 '${REPO_DIR}/${PUBLISH_NAME}.sha256'

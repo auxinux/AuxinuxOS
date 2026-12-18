@@ -9,9 +9,9 @@ Depuis AuxiNux OS 0.7.0 (décision d'aporler, 2026-12-15), **`apt` et `apt-get`
 fonctionnent directement**. Ce qui justifiait de les masquer est couvert
 autrement :
 
-- **chaque transaction dpkg pose un instantané** (hook
+- **chaque transaction lancée par APT pose un instantané** (hook
   `80auxinux-snapshot`, voir plus bas), quel que soit le chemin : apt, auxi,
-  le centre ;
+  le centre, PackageKit — mais pas un `dpkg -i` lancé directement ;
 - **`auxinuxos-release` est protégé** (`Protected: yes`). dpkg refuse de le
   retirer, et apt refuse de retirer ce qu'il exige (noyau, AuxiNux Shell,
   `auxi`, le centre, Plymouth), même avec `--allow-remove-essential`. Un
@@ -172,7 +172,8 @@ sudo auxi set apt=true
 ## L'instantané ne dépend pas de cette politique
 
 Le point de restauration créé avant chaque transaction DEB **n'est pas** posé
-par `auxi`. Il l'est par un hook branché sur dpkg :
+par `auxi`. Il l'est par un hook d'APT (`DPkg::Pre-Invoke` et
+`DPkg::Post-Invoke`), exécuté autour de chaque appel à dpkg fait par APT :
 
 ```
 /etc/apt/apt.conf.d/80auxinux-snapshot
@@ -181,8 +182,12 @@ par `auxi`. Il l'est par un hook branché sur dpkg :
 
 Conséquence : réactiver APT direct avec `auxi set apt=true` ne fait **pas**
 perdre le filet de sécurité. Tant que la logique vivait dans `auxi`, tout autre
-chemin vers dpkg — `apt` réactivé, PackageKit, un script tiers — modifiait le
-système sans instantané, alors que l'interface affirmait le contraire.
+chemin vers dpkg — `apt` réactivé, PackageKit — modifiait le système sans
+instantané, alors que l'interface affirmait le contraire.
+
+Limite : `dpkg -i paquet.deb`, lancé à la main ou par un script, ne lit pas la
+configuration d'APT et ne pose donc aucun instantané. `sudo apt install
+./paquet.deb` fait la même chose avec le filet.
 
 Pour désactiver l'instantané d'une seule commande :
 

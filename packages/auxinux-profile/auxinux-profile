@@ -135,10 +135,12 @@ apply_profile() {
     echo "# /etc/sysctl.d avec un numero superieur a 60."
     profile_sysctl "${prof}"
   } > "${SYSCTL_FILE}" || rc=1
-  # `sysctl --system` continue sur une cle inconnue (un avertissement, pas un
-  # arret): un noyau depourvu de split_lock_mitigate n'empeche pas le reste
-  # d'etre applique.
-  sysctl --system >/dev/null 2>&1 || rc=1
+  # -e: une cle que ce noyau n'a pas est ignoree. Sans cette option, `sysctl
+  # --system` applique bien le reste mais SORT EN ERREUR: sur l'edition ARM
+  # (aucun kernel.split_lock_mitigate hors x86), chaque changement de profil
+  # etait annonce « echoue partiellement » et auxinux-profile.service finissait
+  # en echec a chaque demarrage (audit du 2026-12-18, procps 4.0.4).
+  sysctl -e --system >/dev/null 2>&1 || rc=1
 
   # 2. limites temps reel audio
   rt=$(profile_rtprio "${prof}")
