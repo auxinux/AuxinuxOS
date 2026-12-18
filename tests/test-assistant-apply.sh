@@ -110,6 +110,9 @@ bash "${HELPER}" --profil root >/dev/null 2>&1
 check "profil inconnu refuse" "$?" "64"
 bash "${HELPER}" --deb 'vlc;rm' >/dev/null 2>&1
 check "caractere hors liste refuse" "$?" "64"
+# « apt-get install sudo- » RETIRE sudo: jamais sous une invite « installer ».
+bash "${HELPER}" --deb 'sudo-' >/dev/null 2>&1
+check "tiret final refuse (retrait deguise)" "$?" "64"
 check "rien n'a ete execute" "$(wc -l <"${CALLS}" | tr -d ' ')" "0"
 
 echo "== 5. Rien a faire =="

@@ -43,6 +43,14 @@ case "$1" in
        [ -f /etc/auxinux/apt.conf ] && grep -qx 'APT_ENABLED=0' /etc/auxinux/apt.conf; then
       printf 'APT_ENABLED=1\n' >/etc/auxinux/apt.conf
     fi
+    # FAILLE DES ISO JUSQU'A LA 0.7.0-20261215 (audit du 2026-12-18): /, /etc
+    # et /usr y appartenaient a l'UID du compte de construction, c'est-a-dire
+    # au premier compte de la machine installee. Rendus a root ici, a chaque
+    # configuration: sans la signature de la faille, le programme ne touche a
+    # rien (trois `stat`).
+    if [ -x /usr/lib/auxinux/auxinux-fix-owners ]; then
+      /usr/lib/auxinux/auxinux-fix-owners repair || true
+    fi
     if [ -d /run/systemd/system ]; then
       systemctl daemon-reload >/dev/null 2>&1 || true
     fi

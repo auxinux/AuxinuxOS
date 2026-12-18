@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Les variables qui deplacent un chemin ou remplacent un programme n'existent
+# que pour les bancs d'essai (tests/), lances hors root. En root, elles sont
+# EFFACEES avant toute lecture: aucune regle sudoers (env_keep, SETENV) ne
+# doit pouvoir en faire un moyen d'ecrire ou d'executer ailleurs (audit du
+# 2026-12-18). AUXI_NO_SNAPSHOT et AUXI_DEB_SYSTEME sont des reglages
+# documentes, pas des chemins: ils restent.
+if [[ "${EUID}" -eq 0 ]]; then
+  unset AUXI_APT_ETC AUXI_THIRD_PARTY_STATE AUXI_PROC_CMDLINE APT_SOURCES_LIST \
+        AUXI_RECOMMENDS_STATE AUXI_OS_RELEASE AUXI_SOCLE_LIST AUXI_GRUB_CFG \
+        AUXI_GRUBENV AUXI_GRUB_DEFAULT_D AUXI_SOURCES_D AUXI_BOOTCOUNT \
+        AUXI_BOOTCOUNT_STATUS AUXI_TEST_ARCH AUXI_FIX_OWNERS AUXI_GRUB_PC_CORE
+fi
+
 APT_CONF="/etc/auxinux/apt.conf"
 # Installation d'APPLICATIONS en DEB (Center et `auxi install` sans option).
 # Distinct d'APT_CONF: on peut vouloir des applications DEB tout en gardant
@@ -10,6 +23,11 @@ APT_REAL_DIR="/usr/lib/auxinux/apt-real"
 # Depots APT (auxi sources, auxi check). Reglables pour les tests seulement.
 APT_ETC="${AUXI_APT_ETC:-/etc/apt}"
 THIRD_PARTY_STATE="${AUXI_THIRD_PARTY_STATE:-/var/lib/auxinux/apt-third-party}"
+# Proprietaires des dossiers du systeme (auxi check, auxi repair): livre par
+# auxinuxos-release. Reglable pour les tests seulement.
+FIX_OWNERS="${AUXI_FIX_OWNERS:-/usr/lib/auxinux/auxinux-fix-owners}"
+# Image de GRUB BIOS: sa presence dit que GRUB a ete installe dans le MBR.
+GRUB_PC_CORE="${AUXI_GRUB_PC_CORE:-/boot/grub/i386-pc/core.img}"
 SNAPPER_CONFIG="root"
 BTRFS_TOPLEVEL_MNT="/run/auxinux-btrfs-toplevel"
 SNAPSHOT_OVERLAY_LOWER="/run/auxinux-snapshot/lower"
@@ -290,6 +308,15 @@ apt_get() {
   "${bin}" "${opts[@]}" "$@"
 }
 
+# apt-get pour un nom SAISI (install, remove, purge). Pattern-Only: un nom qui
+# ne correspond a aucun paquet n'est plus relu par apt-get comme une
+# expression rationnelle. Sans cela, `auxi --yes uninstall org.kde.okular`
+# (pas de Flatpak de ce nom) retirait qml6-module-org-kde-okular et ce qui en
+# depend, sans question (audit du 2026-12-18).
+apt_get_exact() {
+  apt_get -o "APT::Cmd::Pattern-Only=true" "$@"
+}
+
 # Options communes de flatpak: -y en toutes circonstances (c'etait deja le cas),
 # et une sortie sans tableau anime quand personne n'est la pour la lire.
 flatpak_opts() {
@@ -336,8 +363,53 @@ set_deb_apps() {
   esac
 }
 
+# Ce qui designe UN paquet pour apt-get install/remove (nom, nom:arch,
+# nom=version, nom/suite, ./fichier.deb). Refuses: les motifs, qu'apt-get et
+# dpkg-query DEVELOPPENT (« bash* » passait pour « deja installe » puis
+# installait 37 paquets), et le tiret final (« paquet- » demande a
+# `apt-get install` de RETIRER le paquet).
+deb_arg_ok() {
+  [[ -n "$1" && "$1" != *[]*?[^\$\|\(\)\\]* && "$1" != *- ]]
+}
+
 deb_installed() {
+  deb_arg_ok "$1" || return 1
   dpkg-query -W -f='${Status}' -- "$1" 2>/dev/null | grep -q 'install ok installed'
+}
+
+# Machines installees en BIOS: dire a grub-pc sur quel disque GRUB se trouve.
+#
+# Install NOW installait GRUB BIOS sans renseigner la question debconf
+# grub-pc/install_devices. Le postinst de grub-pc, a sa premiere mise a jour
+# hors terminal (centre de controle, --yes), sort alors en erreur: « You must
+# correct your GRUB install devices before proceeding » -- et toute la mise a
+# jour du systeme avec lui (audit du 2026-12-18). L'installateur est corrige;
+# ceci rattrape les machines deja installees, AVANT de lancer apt. Le disque
+# est celui qui porte la racine; avec plusieurs disques (RAID, LVM etendu),
+# on ne devine pas.
+grub_pc_devices() {
+  [[ -e "${GRUB_PC_CORE}" ]] || return 0
+  deb_installed grub-pc || return 0
+  command -v debconf-show >/dev/null 2>&1 && command -v debconf-set-selections >/dev/null 2>&1 || return 0
+  local actuel source disques disque lien
+  actuel="$(debconf-show grub-pc 2>/dev/null | sed -n 's|^[* ] grub-pc/install_devices: *||p' || true)"
+  [[ -z "${actuel}" ]] || return 0
+  source="$(findmnt -no SOURCE "$(root_mount_ref)" 2>/dev/null || true)"
+  source="${source%%\[*}"
+  [[ -n "${source}" ]] || return 0
+  disques="$(lsblk -nslpo NAME,TYPE "${source}" 2>/dev/null | awk '$2 == "disk" {print $1}' || true)"
+  [[ -n "${disques}" && "$(wc -l <<<"${disques}")" -eq 1 ]] || return 0
+  disque="${disques}"
+  for lien in /dev/disk/by-id/*; do
+    [[ -L "${lien}" && "$(readlink -f "${lien}")" == "${disques}" ]] || continue
+    disque="${lien}"
+    break
+  done
+  if printf 'grub-pc grub-pc/install_devices multiselect %s\n' "${disque}" | debconf-set-selections 2>/dev/null; then
+    say "GRUB (BIOS): disque de démarrage enregistré pour les mises à jour (${disque})." \
+        "GRUB (BIOS): boot disk recorded for updates (${disque})."
+  fi
+  return 0
 }
 
 deb_disabled_hint() {
@@ -371,25 +443,38 @@ normalize_name() {
 # application,name,remotes` sur l'entree standard.
 pick_flatpak_id() {
   local want id name remotes tail
+  local -a hits=()
   want="$(normalize_name "$1")"
   [[ -n "${want}" ]] || return 1
   while IFS=$'\t' read -r id name remotes; do
     [[ "${id}" == *.* ]] || continue
     [[ ",${remotes// /}," == *,flathub,* ]] || continue
-    tail="${id##*.}"
-    if [[ "$(normalize_name "${id}")" == "${want}" \
-          || "$(normalize_name "${tail}")" == "${want}" \
-          || "$(normalize_name "${name}")" == "${want}" ]]; then
+    # L'identifiant complet ne designe qu'une application: il l'emporte.
+    if [[ "$(normalize_name "${id}")" == "${want}" ]]; then
       printf '%s\n' "${id}"
       return 0
     fi
+    tail="${id##*.}"
+    if [[ "$(normalize_name "${tail}")" == "${want}" \
+          || "$(normalize_name "${name}")" == "${want}" ]]; then
+      [[ " ${hits[*]} " == *" ${id} "* ]] || hits+=("${id}")
+    fi
   done
-  return 1
+  # PLUSIEURS applications portent ce nom (« desktop », « calculator »): la
+  # premiere de la liste etait installee avec -y, sans question. Aucune n'est
+  # plus choisie a la place de l'utilisateur (audit du 2026-12-18).
+  [[ ${#hits[@]} -eq 1 ]] || return 1
+  printf '%s\n' "${hits[0]}"
 }
 
 resolve_flatpak() {
-  local term="$1"
-  if flatpak remote-ls flathub --app --columns=application 2>/dev/null | grep -Fxq -- "${term}"; then
+  local term="$1" apps
+  # Liste lue EN ENTIER avant la recherche: sous pipefail, `... | grep -q`
+  # rend « faux » quand grep sort a la premiere ligne trouvee et que flatpak
+  # meurt de SIGPIPE (liste de Flathub > 64 Kio): un identifiant exact
+  # n'etait reconnu que s'il etait en fin de liste.
+  apps="$(flatpak remote-ls flathub --app --columns=application 2>/dev/null || true)"
+  if grep -Fxq -- "${term}" <<<"${apps}"; then
     printf '%s\n' "${term}"
     return 0
   fi
@@ -490,10 +575,11 @@ require_snapshots() {
 # Ils le sont par /usr/lib/auxinux/apt-snapshot-hook, branche sur DPkg::Pre-
 # Invoke et DPkg::Post-Invoke (voir /etc/apt/apt.conf.d/80auxinux-snapshot).
 # Tant que la logique vivait dans `auxi`, toute autre voie vers dpkg -- `apt`
-# reactive par `auxi set apt=true`, PackageKit, un script tiers -- modifiait le
+# reactive par `auxi set apt=true`, PackageKit -- modifiait le
 # systeme sans filet, alors que l'interface affirmait le contraire. Attache a
-# dpkg, l'instantane couvre desormais tous les chemins, `auxi` compris: le
-# dupliquer ici produirait deux paires pre/post par transaction.
+# APT, l'instantane couvre tout ce qui passe par lui, `auxi` compris: le
+# dupliquer ici produirait deux paires pre/post par transaction. (Un `dpkg -i`
+# direct ne lit pas apt.conf: lui n'a pas d'instantane.)
 #
 # AUXI_NO_SNAPSHOT=1 reste honore: le hook lit la meme variable, transmise par
 # l'environnement jusqu'a apt-get.
@@ -536,12 +622,20 @@ run_snapshot_delete() {
     say_err "Numéro d'instantané invalide: ${number}" "Invalid snapshot number: ${number}"
     exit 64
   fi
-  local cmdline="${AUXI_PROC_CMDLINE:-/proc/cmdline}"
-  if grep -qw 'auxinux.snapshot=1' "${cmdline}" 2>/dev/null \
-     && grep -Eq "(@snapshots|\.snapshots)/${number}/snapshot" "${cmdline}" 2>/dev/null; then
-    say_err "Le système a démarré sur l'instantané ${number}: il ne peut pas être supprimé." \
-            "The system booted from snapshot ${number}: it cannot be deleted."
-    exit 65
+  # « 07 » et « 7 » sont le meme instantane: le refus ci-dessous compare du
+  # texte, la recherche dans la liste des nombres.
+  number="$((10#${number}))"
+  if [[ "${number}" -eq 0 ]]; then
+    say_err "Numéro d'instantané invalide: 0" "Invalid snapshot number: 0"
+    exit 64
+  fi
+  local cmdline="/proc/cmdline"
+  [[ "${EUID}" -eq 0 || -z "${AUXI_PROC_CMDLINE:-}" ]] || cmdline="${AUXI_PROC_CMDLINE}"
+  # Instantane sur lequel la machine a demarre (menu GRUB), s'il y en a un.
+  local booted=""
+  if grep -qw 'auxinux.snapshot=1' "${cmdline}" 2>/dev/null; then
+    booted="$(grep -oE '(@snapshots|\.snapshots)/[0-9]+/snapshot' "${cmdline}" 2>/dev/null \
+              | head -n1 | sed -E 's|.*/([0-9]+)/snapshot|\1|' || true)"
   fi
   local csv
   csv="$(snapper -c "${SNAPPER_CONFIG}" --machine-readable csv list 2>/dev/null)" || {
@@ -568,6 +662,16 @@ run_snapshot_delete() {
   fi
   local -a numbers=("${number}")
   [[ "${posts}" == - ]] || IFS=',' read -ra numbers <<<"${number},${posts}"
+  # Le refus porte sur TOUT ce qui serait supprime: demarre sur le « post »
+  # 6, supprimer le « pre » 5 emportait aussi le 6.
+  local n
+  for n in "${numbers[@]}"; do
+    if [[ -n "${booted}" && "$((10#${n}))" -eq "$((10#${booted}))" ]]; then
+      say_err "Le système a démarré sur l'instantané ${n}: il ne peut pas être supprimé." \
+              "The system booted from snapshot ${n}: it cannot be deleted."
+      exit 65
+    fi
+  done
   snapper -c "${SNAPPER_CONFIG}" delete "${numbers[@]}"
   say "Instantané ${number} supprimé." "Snapshot ${number} deleted."
 }
@@ -663,9 +767,10 @@ run_rollback() {
     exit 69
   fi
 
-  local stamp saved
+  local stamp saved new
   stamp="$(date +%Y%m%d-%H%M%S)"
   saved="@.rollback-${stamp}"
+  new="@.restore-${stamp}"
 
   say \
     "Restauration de l'instantané ${number}." \
@@ -680,7 +785,9 @@ run_rollback() {
   if [[ "${assume_yes}" -ne 1 ]]; then
     local answer
     say "Confirmer? [o/N]" "Confirm? [y/N]"
-    read -r answer
+    # Entree fermee (lance sans terminal): un refus dit, pas une sortie muette
+    # en code 1 sous `set -e`.
+    read -r answer || answer=""
     case "${answer}" in
       o|O|oui|OUI|y|Y|yes|YES) ;;
       *)
@@ -690,24 +797,45 @@ run_rollback() {
     esac
   fi
 
-  if ! mv "${BTRFS_TOPLEVEL_MNT}/@" "${BTRFS_TOPLEVEL_MNT}/${saved}"; then
+  # ORDRE (audit du 2026-12-18): le nouveau systeme est d'abord cree A COTE,
+  # sous un nom provisoire, puis echange avec "@" par deux renommages pendant
+  # lesquels les signaux sont ignores. Avant, "@" etait renomme PUIS
+  # l'instantane cree: Ctrl-C, une fenetre fermee ou le centre de controle
+  # tue pendant la copie laissaient la machine sans AUCUNE racine "@" -- donc
+  # sans /boot ni grub.cfg -- et `auxi rollback` lui-meme ne savait plus
+  # reprendre. Desormais, une interruption avant l'echange ne modifie rien.
+  ROLLBACK_PARTIAL="${BTRFS_TOPLEVEL_MNT}/${new}"
+  if ! btrfs subvolume snapshot "${snapshot_src}" "${BTRFS_TOPLEVEL_MNT}/${new}"; then
+    say_err \
+      "Restauration échouée; rien n'a été modifié." \
+      "Rollback failed; nothing was changed."
+    exit 69
+  fi
+  reset_boot_state "${BTRFS_TOPLEVEL_MNT}/${new}" "${number}"
+
+  trap '' INT TERM HUP
+  # mv -T: jamais « dans » un dossier du meme nom deja present. Un "@" absent
+  # (restauration interrompue par une version anterieure) n'empeche pas de
+  # remettre un systeme en place.
+  if [[ -e "${BTRFS_TOPLEVEL_MNT}/@" ]] \
+     && ! mv -T "${BTRFS_TOPLEVEL_MNT}/@" "${BTRFS_TOPLEVEL_MNT}/${saved}"; then
     say_err \
       "Mise de côté du système actuel impossible; rien n'a été modifié." \
       "Could not move the current system aside; nothing was changed."
     exit 69
   fi
-
-  if ! btrfs subvolume snapshot "${snapshot_src}" "${BTRFS_TOPLEVEL_MNT}/@"; then
+  if ! mv -T "${BTRFS_TOPLEVEL_MNT}/${new}" "${BTRFS_TOPLEVEL_MNT}/@"; then
     # Sans cette remise en place, la machine n'aurait plus AUCUNE racine "@"
     # et ne redemarrerait pas. C'est le seul point vraiment dangereux.
-    mv "${BTRFS_TOPLEVEL_MNT}/${saved}" "${BTRFS_TOPLEVEL_MNT}/@" || true
+    [[ ! -e "${BTRFS_TOPLEVEL_MNT}/${saved}" ]] \
+      || mv -T "${BTRFS_TOPLEVEL_MNT}/${saved}" "${BTRFS_TOPLEVEL_MNT}/@" || true
     say_err \
       "Restauration échouée; le système d'origine a été remis en place." \
       "Rollback failed; the original system has been restored."
     exit 69
   fi
-
-  reset_boot_state "${BTRFS_TOPLEVEL_MNT}/@" "${number}"
+  ROLLBACK_PARTIAL=""
+  trap - INT TERM HUP
 
   say \
     "Restauration prête. Redémarrez pour l'appliquer: sudo reboot" \
@@ -756,10 +884,25 @@ run_rollback_cleanup() {
   fi
   trap auxi_rollback_cleanup EXIT
 
+  # Sous-volume sur lequel la machine TOURNE: « /dev/sda2[/@.rollback-...] ».
+  # Apres `auxi rollback` et AVANT le redemarrage, c'est justement le systeme
+  # mis de cote: le supprimer detruisait le seul recours avant que le systeme
+  # restaure ait demarre une seule fois (audit du 2026-12-18).
+  local running=""
+  if [[ "${root_source}" == *"["*"]" ]]; then
+    running="${root_source#*\[}"; running="${running%\]}"; running="${running#/}"
+  fi
+
   local saved=()
   local candidate
-  for candidate in "${BTRFS_TOPLEVEL_MNT}"/@.rollback-*; do
+  # @.restore-*: systeme provisoire d'une restauration interrompue.
+  for candidate in "${BTRFS_TOPLEVEL_MNT}"/@.rollback-* "${BTRFS_TOPLEVEL_MNT}"/@.restore-*; do
     [[ -d "${candidate}" ]] || continue
+    if [[ -n "${running}" && "$(basename "${candidate}")" == "${running}" ]]; then
+      say "Conservé: ${running} est le système en cours d'exécution (redémarrez d'abord)." \
+          "Kept: ${running} is the running system (reboot first)."
+      continue
+    fi
     saved+=("${candidate}")
   done
 
@@ -783,7 +926,7 @@ run_rollback_cleanup() {
   if [[ "${assume_yes}" -ne 1 ]]; then
     local answer
     say "Supprimer définitivement? [o/N]" "Delete permanently? [y/N]"
-    read -r answer
+    read -r answer || answer=""
     case "${answer}" in
       o|O|oui|OUI|y|Y|yes|YES) ;;
       *)
@@ -808,6 +951,11 @@ run_rollback_cleanup() {
 }
 
 auxi_rollback_cleanup() {
+  # Systeme provisoire d'une restauration qui n'est pas allee jusqu'a
+  # l'echange (echec ou interruption): rien ne doit trainer sur le disque.
+  if [[ -n "${ROLLBACK_PARTIAL:-}" && -d "${ROLLBACK_PARTIAL}" ]]; then
+    btrfs subvolume delete "${ROLLBACK_PARTIAL}" >/dev/null 2>&1 || true
+  fi
   umount "${BTRFS_TOPLEVEL_MNT}" >/dev/null 2>&1 || true
   rmdir "${BTRFS_TOPLEVEL_MNT}" >/dev/null 2>&1 || true
 }
@@ -896,6 +1044,7 @@ run_update() {
 # est annulee. La paire pre/post du hook dpkg est alors evitee (doublon).
 run_osupdate() {
   require_root_for_deb "os upgrade" "$@"
+  grub_pc_devices
   apt_get update
   local candidate summary snap=0 recs_before="" sources_before
   candidate="$(release_candidate)"
@@ -1069,12 +1218,21 @@ recommends_known() {
   fi
 }
 
+# Arguments: les recommandations a NE PAS retenir (introuvables dans les
+# listes au moment du passage: elles seront reconsiderees la prochaine fois).
 recommends_remember() {
-  local version
+  local version name
   version="$(dpkg-query -W -f='${Version}' auxinuxos-release 2>/dev/null || true)"
   [[ -n "${version}" ]] || return 0
   mkdir -p "$(dirname "${RECOMMENDS_STATE}")" 2>/dev/null || true
-  { printf '%s\n' "${version}"; release_recommends; } >"${RECOMMENDS_STATE}.tmp" 2>/dev/null \
+  {
+    printf '%s\n' "${version}"
+    while read -r name; do
+      [[ -n "${name}" ]] || continue
+      [[ " $* " != *" ${name} "* ]] || continue
+      printf '%s\n' "${name}"
+    done < <(release_recommends)
+  } >"${RECOMMENDS_STATE}.tmp" 2>/dev/null \
     && mv -f "${RECOMMENDS_STATE}.tmp" "${RECOMMENDS_STATE}" 2>/dev/null || true
 }
 
@@ -1094,7 +1252,11 @@ recommends_remember() {
 # injoignable) n'annule pas la mise a jour, deja faite: il est signale.
 release_new_recommends() {
   local before="$1" sources_before="$2" name
-  local -a wanted=()
+  # absent: recommande mais introuvable dans les listes (depot injoignable ou
+  # pas encore relu). Note « traite », il n'etait PLUS JAMAIS installe: c'est
+  # exactement le cas Virtua Desktop que ce code devait couvrir (audit du
+  # 2026-12-18).
+  local -a wanted=() absent=()
   if [[ "$(sources_fingerprint)" != "${sources_before}" ]]; then
     say "Nouvelles sources de logiciels: actualisation des listes." "New software sources: refreshing the lists."
     apt_get update || true
@@ -1103,11 +1265,14 @@ release_new_recommends() {
     [[ -n "${name}" ]] || continue
     grep -Fxq -- "${name}" <<<"${before}" && continue
     deb_installed "${name}" && continue
-    apt_cache show --no-all-versions -- "${name}" >/dev/null 2>&1 || continue
+    if ! apt_cache show --no-all-versions -- "${name}" >/dev/null 2>&1; then
+      absent+=("${name}")
+      continue
+    fi
     wanted+=("${name}")
   done < <(release_recommends)
   if [[ ${#wanted[@]} -eq 0 ]]; then
-    recommends_remember
+    recommends_remember "${absent[@]}"
     return 0
   fi
   say "Nouveau dans cette version d'AuxiNux OS: ${wanted[*]}" "New in this AuxiNux OS version: ${wanted[*]}"
@@ -1115,7 +1280,7 @@ release_new_recommends() {
     # Installes POUR la version: retires avec elle par apt autoremove, gardes
     # tant qu'elle les recommande.
     apt-mark auto -- "${wanted[@]}" >/dev/null 2>&1 || true
-    recommends_remember
+    recommends_remember "${absent[@]}"
   else
     say_err "Installation impossible pour l'instant: ${wanted[*]}. Réessayez plus tard: sudo auxi install --allow-deb --deb ${wanted[*]}" \
             "Could not install for now: ${wanted[*]}. Try again later: sudo auxi install --allow-deb --deb ${wanted[*]}"
@@ -1256,6 +1421,27 @@ integ_analyse() {
   INTEG_DEPS=()
   INTEG_REINSTALL=()
   INTEG_SESSION=0
+  INTEG_OWNERS=0
+
+  # 0. Dossiers du systeme au nom d'un compte ordinaire (audit du 2026-12-18:
+  # toutes les ISO jusqu'a la 0.7.0 livraient /, /etc et /usr a l'UID 1000, le
+  # premier compte cree). auxinuxos-release le corrige a sa mise a jour; une
+  # restauration d'un instantane anterieur ramene la faille, d'ou ce controle.
+  if [[ -x "${FIX_OWNERS}" ]]; then
+    local owners
+    owners="$("${FIX_OWNERS}" check 2>/dev/null | tr '\n' ' ' || true)"
+    owners="${owners% }"
+    if [[ -n "${owners}" ]]; then
+      INTEG_OWNERS=1
+      integ_add critique proprietaires "$(msg 'Dossiers du système' 'System folders')" \
+        "$(msg "n'appartiennent pas à l'administrateur (root): ${owners}" "not owned by the administrator (root): ${owners}")" \
+        "$(msg "Un programme lancé par le premier compte peut modifier le système sans mot de passe; la réparation rend ces dossiers à root." \
+               'A program run by the first account can change the system without a password; repair gives these folders back to root.')"
+    else
+      integ_add ok proprietaires "$(msg 'Dossiers du système' 'System folders')" \
+        "$(msg "appartiennent à l'administrateur (root)" 'owned by the administrator (root)')"
+    fi
+  fi
 
   # 1. Installations interrompues.
   if [[ -n "$(dpkg --audit 2>/dev/null || true)" ]]; then
@@ -1450,8 +1636,8 @@ integ_analyse() {
 
 # Quelque chose a reparer (la session ne se repare pas: il faut la rouvrir).
 integ_repairable() {
-  [[ "${INTEG_DPKG}" -eq 1 || "${INTEG_APT}" -eq 1 || ${#INTEG_INSTALL[@]} -gt 0 \
-     || ${#INTEG_DEPS[@]} -gt 0 || ${#INTEG_REINSTALL[@]} -gt 0 ]]
+  [[ "${INTEG_OWNERS}" -eq 1 || "${INTEG_DPKG}" -eq 1 || "${INTEG_APT}" -eq 1 \
+     || ${#INTEG_INSTALL[@]} -gt 0 || ${#INTEG_DEPS[@]} -gt 0 || ${#INTEG_REINSTALL[@]} -gt 0 ]]
 }
 
 integ_print() {
@@ -1512,8 +1698,13 @@ third_party_sources() {
           for (i = 1; i <= NF; i++) {
             l = $i
             if (l ~ /^[[:space:]]*#/) continue
+            # Noms de champs sans egard a la casse (deb822), et lignes de
+            # suite (« URIs: » sur plusieurs lignes): « uris: » ou une
+            # seconde ligne echappaient au signalement.
+            if (l ~ /^[[:space:]]/) { if (champ == "uris") uris = uris " " l; continue }
+            champ = tolower(l); sub(/:.*/, "", champ)
             if (tolower(l) ~ /^enabled:[[:space:]]*no/) on = 0
-            if (l ~ /^URIs:/) { sub(/^URIs:[[:space:]]*/, "", l); uris = l }
+            if (champ == "uris") { sub(/^[^:]*:[[:space:]]*/, "", l); uris = l }
           }
           if (on && uris != "") {
             n = split(uris, u, /[[:space:]]+/)
@@ -1522,10 +1713,13 @@ third_party_sources() {
         }' "${f}"
     done
   } | while IFS=$'\t' read -r f uri; do
+    # « utilisateur:motdepasse@hote:port »: l'identite d'abord, le port
+    # ensuite. Dans l'autre ordre, https://deb.debian.org:x@evil.example/
+    # passait pour Debian. Une adresse IPv6 garde ses crochets.
     local host="${uri#*://}"
     host="${host%%/*}"
-    host="${host%%:*}"
     host="${host##*@}"
+    if [[ "${host}" == \[* ]]; then host="${host%%\]*}]"; else host="${host%%:*}"; fi
     # file:, cdrom: (medias locaux): sans hote, rien a signaler.
     [[ "${uri}" == *://* && -n "${host}" ]] || continue
     known_apt_host "${host,,}" || printf '%s\t%s\n' "${f}" "${host,,}"
@@ -1636,6 +1830,14 @@ run_repair() {
   fi
   [[ "${snap}" -eq 0 ]] || export AUXI_NO_SNAPSHOT=1
 
+  # Avant `dpkg --configure -a`: c'est souvent grub-pc qui y est reste.
+  grub_pc_devices
+  # En premier: tant que /etc et /usr sont au nom d'un compte ordinaire, tout
+  # ce que la suite installe peut etre remplace sans mot de passe.
+  if [[ "${INTEG_OWNERS}" -eq 1 ]]; then
+    say "Dossiers du système rendus à root." "Giving the system folders back to root."
+    "${FIX_OWNERS}" repair || failed=1
+  fi
   if [[ "${INTEG_DPKG}" -eq 1 ]]; then
     say "Fin des installations interrompues." "Completing interrupted installations."
     dpkg --force-confdef --force-confold --configure -a || failed=1
@@ -2240,8 +2442,14 @@ run_install() {
     # transmet aucune variable d'environnement. L'assistant de premier
     # demarrage, qui installe ses propres paquets (option --deb), passe
     # AUXI_DEB_SYSTEME=1.
+    local pkg
+    for pkg in "${ARGS[@]}"; do
+      if ! deb_arg_ok "${pkg}"; then
+        say_err "Nom de paquet invalide: ${pkg}" "Invalid package name: ${pkg}"
+        exit 64
+      fi
+    done
     if ! deb_apps_enabled && [[ "${AUXI_DEB_SYSTEME:-0}" != "1" ]]; then
-      local pkg
       for pkg in "${ARGS[@]}"; do
         if ! deb_installed "${pkg}"; then
           say_err "Paquet DEB non installé: ${pkg}" "DEB package not installed: ${pkg}"
@@ -2251,7 +2459,7 @@ run_install() {
       done
     fi
     require_root_for_deb install "$@"
-    apt_get install -- "${ARGS[@]}"
+    apt_get_exact install -- "${ARGS[@]}"
   else
     # Flatpak TOUJOURS d'abord; le DEB seulement si aucun Flatpak ne
     # correspond, et seulement si l'installation DEB est activee.
@@ -2262,12 +2470,12 @@ run_install() {
           "${item}: application Flatpak ${id}" \
           "${item}: Flatpak application ${id}"
         flatpak install "${FLATPAK_OPTS[@]}" flathub -- "${id}"
-      elif deb_apps_enabled; then
+      elif deb_apps_enabled && deb_arg_ok "${item}"; then
         say \
           "Aucun Flatpak trouvé pour ${item}; installation DEB." \
           "No Flatpak found for ${item}; using DEB installation."
         require_root_for_deb install "${item}"
-        apt_get install -- "${item}"
+        apt_get_exact install -- "${item}"
       else
         say_err \
           "Aucune application Flatpak nommée ${item}." \
@@ -2293,15 +2501,27 @@ run_uninstall() {
   if [[ "${MODE}" == "flatpak" ]]; then
     flatpak uninstall "${FLATPAK_OPTS[@]}" -- "${item}"
   elif [[ "${MODE}" == "deb" ]]; then
+    if ! deb_arg_ok "${item}"; then
+      say_err "Nom de paquet invalide: ${item}" "Invalid package name: ${item}"
+      exit 64
+    fi
     require_root_for_deb uninstall "$@"
-    apt_get remove -- "${item}"
+    apt_get_exact remove -- "${item}"
   else
     require_root_for_deb uninstall "$@"
     # Une desinstallation Flatpak ne modifie pas l'etat systeme capture par
     # "@": aucun instantane n'est pose tant qu'on ne retombe pas sur DEB, ce
     # dont le hook dpkg se charge desormais.
+    # Le DEB seulement si un paquet porte EXACTEMENT ce nom: un identifiant
+    # Flatpak non installe n'est pas donne a apt-get.
     if ! flatpak uninstall "${FLATPAK_OPTS[@]}" -- "${item}"; then
-      apt_get remove -- "${item}"
+      if deb_installed "${item}"; then
+        apt_get_exact remove -- "${item}"
+      else
+        say_err "Ni application Flatpak ni paquet DEB installé sous ce nom: ${item}" \
+                "No installed Flatpak application or DEB package by that name: ${item}"
+        exit 1
+      fi
     fi
   fi
 }
@@ -2351,7 +2571,7 @@ case "${1:-}" in
   purge)
     shift
     require_root_for_deb purge "$@"
-    apt_get purge -- "$@"
+    apt_get_exact purge -- "$@"
     ;;
   autoremove)
     shift; run_autoremove "$@"

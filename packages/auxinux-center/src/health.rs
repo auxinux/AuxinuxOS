@@ -147,8 +147,30 @@ fn failed_services_check() -> HealthCheck {
 }
 
 fn updates_check() -> HealthCheck {
-    let updates = crate::apps::list_updates();
+    let scan = crate::apps::scan_updates_with(&mut |_| {});
+    let updates = scan.entries;
     if updates.is_empty() {
+        // « A jour » seulement si les deux recherches ont abouti.
+        if !scan.deb_ok {
+            return check(
+                "updates",
+                "Mises à jour",
+                "la recherche de mises à jour du système a échoué",
+                Severity::Warning,
+                "apt n'a pas pu calculer les mises à jour (dépôt illisible, installation \
+                 interrompue). Lancez « Vérifier l'intégrité », ou retirez le dernier dépôt \
+                 ajouté dans Sources.",
+            );
+        }
+        if !scan.flatpak_ok {
+            return check(
+                "updates",
+                "Mises à jour",
+                "système à jour; applications Flatpak non vérifiées (Flathub injoignable)",
+                Severity::Ok,
+                "",
+            );
+        }
         return check("updates", "Mises à jour", "le système est à jour", Severity::Ok, "");
     }
     check(
@@ -242,7 +264,7 @@ pub fn integrity() -> IntegrityReport {
     // d'actualisation ne demande pas de mot de passe a la session active: elle
     // marche meme quand l'agent d'autorisation est en panne. Un echec (hors
     // ligne) n'empeche pas la verification, faite alors sur les listes du jour.
-    run("pkexec", &[crate::updates::REFRESH_HELPER]);
+    run(crate::util::PKEXEC, &[crate::updates::REFRESH_HELPER]);
     let out = run("auxi", &["check", "--porcelain"]);
     let parsed = parse_integrity(&out.stdout);
     if parsed.report.checks.is_empty() {

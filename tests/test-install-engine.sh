@@ -75,10 +75,20 @@ ligne() { grep -nF -- "$1" "${T}/out" | head -n1 | cut -d: -f1; }
 
 echo "== 1. Configurations refusees AVANT toute action sur le disque =="
 for cas in "DISQUE=/dev/nvme0n1;rm" "UTILISATEUR=root" "UTILISATEUR=Marie" "FUSEAU=Mars/Olympus" \
-           "LOCALE=de_DE.UTF-8" "NOM_COMPLET=a:b" "PROFIL=serveur" "INCONNUE=1" "CHIFFREMENT=1"; do
+           "LOCALE=de_DE.UTF-8" "NOM_COMPLET=a:b" "PROFIL=serveur" "INCONNUE=1" "CHIFFREMENT=1" \
+           "NOM_MACHINE=localhost" "NOM_MACHINE=LocalHost"; do
   config "${cas}"; simuler; rc=$?
   check "${cas} refuse" "${rc}" "1"
   check "${cas}: aucune commande lancee" "$(grep -c '^SIMULATION:' "${T}/out")" "0"
+done
+# Comptes et groupes du systeme (audit du 2026-12-18): useradd echouait a
+# l'etape 4, disque deja efface. « daemon » est un compte, « sudo » un groupe,
+# sur toute Debian.
+for nom in daemon sudo; do
+  getent passwd "${nom}" >/dev/null || getent group "${nom}" >/dev/null || continue
+  config "UTILISATEUR=${nom}"; AUXINUX_SIMULATION_COMPTES=1 simuler; rc=$?
+  check "UTILISATEUR=${nom} (nom du systeme) refuse" "${rc}" "1"
+  check "UTILISATEUR=${nom}: aucune commande lancee" "$(grep -c '^SIMULATION:' "${T}/out")" "0"
 done
 
 echo "== 2. Le support d'installation n'est jamais une cible =="
@@ -138,7 +148,13 @@ check "GRUB_ENABLE_CRYPTODISK" "$(grep -c '^GRUB_ENABLE_CRYPTODISK=y' "${T}/cibl
 echo "== 5. BIOS =="
 config; EFI=0 simuler
 has "GRUB BIOS sur le disque" "grub-install --target=i386-pc /dev/nvme0n1"
+# Sans cette reponse debconf, la premiere mise a jour de grub-pc echoue.
+has "grub-pc sait ou GRUB est installe" "debconf-set-selections grub-pc/install_devices="
+check "pose APRES grub-install" "$(( $(ligne 'grub-install --target=i386-pc') < $(ligne 'grub-pc/install_devices') ))" "1"
 has "paquet grub-pc embarque" "paquets/bios/*.deb"
+has "nouvelles partitions sans signature residuelle" "wipefs -a /dev/nvme0n1p2 /dev/nvme0n1p3"
+config; EFI=1 simuler
+lacks "UEFI: pas de reponse grub-pc" "grub-pc/install_devices"
 
 echo "== 6. En ligne: mises a jour puis applications =="
 config "EN_LIGNE=1" "APPLICATIONS=--flatpak com.brave.Browser --flatpak org.videolan.VLC"; simuler

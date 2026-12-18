@@ -27,8 +27,23 @@ bash tests/test-release-package.sh
 bash tests/test-auxi-os.sh
 bash tests/test-arm64-image.sh
 bash tests/test-cycle.sh
-(cd packages/auxinux-center && cargo test --no-default-features)
+bash tests/test-fix-owners.sh
+bash tests/test-source-helper.sh
+(cd packages/auxinux-center && cargo test --no-default-features --features tui)
 ```
+
+`test-fix-owners.sh` couvre `auxinux-fix-owners` (audit du 2026-12-18) : toutes
+les ISO jusqu’à la 0.7.0 livraient `/`, `/etc` et `/usr` au nom de l’UID 1000,
+celui du premier compte d’une machine installée. Cas critiques : un système
+sain n’est jamais touché, tout ce qui porte l’UID fautif dans `/etc` et `/usr`
+revient à root, `/usr/local` est laissé tel quel. `test-auxi-check.sh` vérifie
+que `auxi check` le signale et que `auxi repair` le corrige avant tout le reste.
+
+`test-source-helper.sh` couvre l’assistant privilégié des dépôts APT du centre
+de contrôle. Cas critiques : l’exemple du formulaire tapé sur une seule ligne
+est refusé (apt ne lisait plus aucune source), un dépôt qu’apt refuse est
+retiré et l’ancien remis, un nom réservé au système ou un chemin sont refusés,
+et retirer un dépôt retire aussi sa clé.
 
 `test-rollback.sh` couvre la logique de `auxi rollback` : numéro invalide,
 instantané inexistant, refus de confirmation, restauration nominale et — le cas

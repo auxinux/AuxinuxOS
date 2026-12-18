@@ -1,0 +1,96 @@
+#!/bin/sh
+# auxinux-fix-owners — rend a root les dossiers du systeme que l'ISO livrait au
+# nom du compte de construction (audit du 2026-12-18).
+#
+# LA FAILLE: image-builder/build-image.sh copiait ses overlays par
+# `sudo rsync -a`, qui recopie le PROPRIETAIRE et les MODES de la source sur
+# chaque dossier, y compris ceux qui existent deja. Toutes les ISO, de la
+# premiere a la 0.7.0-20261215, ont donc ete publiees avec /, /etc, /usr,
+# /usr/share, /etc/default, /etc/xdg... au nom de l'UID 1000 (le compte qui
+# construisait l'image), en 775. Sur une machine installee, l'UID 1000 est le
+# PREMIER COMPTE cree: n'importe quel programme lance par cette personne
+# pouvait remplacer un fichier de /etc ou de /usr (/etc/ld.so.preload...) et
+# devenir root sans mot de passe.
+#
+# La construction est corrigee et check-rootfs.sh le verifie; ce programme
+# repare les machines DEJA installees. Appele par le postinst
+# d'auxinuxos-release (a chaque mise a jour d'AuxiNux OS) et par `auxi check`
+# / `auxi repair` (centre de controle: Sante, « Verifier l'integrite ») --
+# une restauration d'un instantane anterieur ramene la faille, qui doit
+# pouvoir etre revue et corrigee.
+#
+# SIGNATURE: /, /etc ou /usr n'appartient pas a root -- jamais legitime. Sans
+# elle, rien n'est touche. Avec elle, tout ce qui porte CET UID dans /etc et
+# /usr (hors /usr/local, qu'un administrateur peut s'etre attribue) revient a
+# root:root et perd l'ecriture pour le groupe et les autres.
+#
+# Commandes:
+#   check    liste les dossiers en cause; code 1 s'il y en a, 0 sinon
+#   repair   corrige; code 0 si tout est rentre dans l'ordre
+set -u
+
+# Chemins et proprietaire attendu reglables UNIQUEMENT pour les tests
+# (tests/test-fix-owners.sh), et jamais en root.
+ROOT=""
+EXPECT=0
+CHOWN="chown"
+if [ "$(id -u)" -ne 0 ]; then
+  ROOT="${AUXINUX_OWNERS_ROOT:-}"
+  EXPECT="${AUXINUX_OWNERS_EXPECT:-0}"
+  CHOWN="${AUXINUX_OWNERS_CHOWN:-chown}"
+fi
+
+# Dossiers du systeme controles un par un (sans descendre).
+TOP_DIRS="/ /etc /usr /boot /var /opt /srv /mnt /media /root /var/lib /var/cache /var/log"
+
+owner() { stat -c %u "${ROOT}$1" 2>/dev/null; }
+
+# UID fautif: celui de /, /etc ou /usr s'il n'est pas root. Vide: systeme sain.
+bad_uid() {
+  for d in / /etc /usr; do
+    u="$(owner "${d}")" || continue
+    if [ -n "${u}" ] && [ "${u}" != "${EXPECT}" ]; then printf '%s' "${u}"; return 0; fi
+  done
+  return 1
+}
+
+cmd_check() {
+  uid="$(bad_uid)" || exit 0
+  for d in ${TOP_DIRS} /usr/share /usr/share/applications /etc/default /etc/xdg /etc/auxinux; do
+    [ "$(owner "${d}")" = "${uid}" ] && echo "${d}"
+  done
+  exit 1
+}
+
+cmd_repair() {
+  uid="$(bad_uid)" || { echo "auxinux-fix-owners: rien a corriger"; exit 0; }
+  echo "auxinux-fix-owners: dossiers du systeme au nom de l'UID ${uid}, rendus a root"
+  rc=0
+  # L'ecriture du groupe et des autres d'ABORD (tant que l'UID designe encore
+  # les fichiers en cause), le proprietaire ensuite. Les liens symboliques
+  # n'ont pas de mode; chown -h ne suit pas le lien.
+  for d in ${TOP_DIRS}; do
+    [ -d "${ROOT}${d}" ] && [ ! -L "${ROOT}${d}" ] || continue
+    [ "$(owner "${d}")" = "${uid}" ] || continue
+    chmod go-w "${ROOT}${d}" || rc=1
+    "${CHOWN}" -h 0:0 "${ROOT}${d}" || rc=1
+  done
+  for tree in /etc /usr; do
+    [ -d "${ROOT}${tree}" ] || continue
+    find "${ROOT}${tree}" -xdev -path "${ROOT}/usr/local" -prune -o \
+      -uid "${uid}" ! -type l -exec chmod go-w {} + || rc=1
+    find "${ROOT}${tree}" -xdev -path "${ROOT}/usr/local" -prune -o \
+      -uid "${uid}" -exec "${CHOWN}" -h 0:0 {} + || rc=1
+  done
+  if [ "${rc}" -ne 0 ]; then
+    echo "auxinux-fix-owners: tout n'a pas pu etre corrige" >&2
+    exit 1
+  fi
+  exit 0
+}
+
+case "${1:-}" in
+  check)  cmd_check ;;
+  repair) cmd_repair ;;
+  *) echo "usage: auxinux-fix-owners check|repair" >&2; exit 64 ;;
+esac

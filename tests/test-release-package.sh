@@ -71,6 +71,12 @@ check "postinst: repli de GRUB (auxinux-bootcount) active" \
   "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c 'systemctl enable auxinux-bootcount.service')" "1"
 check "repli de GRUB: script GRUB, service et hook dans le paquet" \
   "$(dpkg-deb -c "${DEB}" | grep -cE '\./(etc/grub.d/09_auxinux_bootcount|usr/lib/systemd/system/auxinux-bootcount.service|etc/kernel/postinst.d/zz-auxinux-bootcount|usr/lib/auxinux/auxinux-bootcount|etc/default/grub.d/51-auxinux-panic.cfg)$')" "5"
+# Audit du 2026-12-18: les ISO livraient /, /etc et /usr au nom de l'UID 1000.
+# Le paquet porte le correcteur et l'appelle a chaque configuration.
+check "correcteur des proprietaires executable dans le paquet" \
+  "$(dpkg-deb -c "${DEB}" | awk '$NF=="./usr/lib/auxinux/auxinux-fix-owners"{print $1, $2}')" "-rwxr-xr-x root/root"
+check "postinst: proprietaires des dossiers du systeme corriges" \
+  "$(dpkg-deb --ctrl-tarfile "${DEB}" | tar -xO ./postinst | grep -c '/usr/lib/auxinux/auxinux-fix-owners repair')" "1"
 check "script GRUB executable dans le paquet" \
   "$(dpkg-deb -c "${DEB}" | awk '$NF=="./etc/grub.d/09_auxinux_bootcount"{print $1}')" "-rwxr-xr-x"
 

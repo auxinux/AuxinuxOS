@@ -153,7 +153,8 @@ pub enum Message {
     RefreshUpdates,
     RefreshIndexes,
     UpdatesStage(u64, String),
-    UpdatesLoaded(u64, Vec<AppEntry>),
+    /// Liste, et ce qui n'a pas pu etre verifie (None: tout a abouti).
+    UpdatesLoaded(u64, Vec<AppEntry>, Option<String>),
     /// Nouvelle version d'AuxiNux OS disponible (paquet auxinuxos-release).
     OsUpdateLoaded(Option<crate::updates::OsUpdate>),
     UpgradeAll,
@@ -269,6 +270,9 @@ pub struct App {
 
     // Mises a jour
     updates: Loading<Vec<AppEntry>>,
+    /// Recherche de mises a jour incomplete: une liste vide n'est alors PAS
+    /// « a jour » (audit du 2026-12-18).
+    pub(crate) updates_warning: Option<String>,
     updates_stage: String,
     updates_generation: u64,
     os_version: String,
@@ -437,9 +441,12 @@ impl App {
         self.start();
         let os_update = background(crate::updates::os_update_available, Message::OsUpdateLoaded);
         let list = staged(
-            crate::apps::list_updates_with,
+            crate::apps::scan_updates_with,
             move |label| Message::UpdatesStage(generation, label),
-            move |list| Message::UpdatesLoaded(generation, list),
+            move |scan| {
+                let warning = scan.warning();
+                Message::UpdatesLoaded(generation, scan.entries, warning)
+            },
         );
         Task::batch(vec![list, os_update])
     }
@@ -567,6 +574,7 @@ impl Application for App {
             permissions: Loading::Idle,
             pending_kernel_remove: None,
             updates: Loading::Idle,
+            updates_warning: None,
             updates_stage: String::new(),
             updates_generation: 0,
             os_version: crate::updates::os_version(),
@@ -842,10 +850,11 @@ impl Application for App {
                 self.os_update = update;
                 Task::none()
             }
-            Message::UpdatesLoaded(generation, list) => {
+            Message::UpdatesLoaded(generation, list, warning) => {
                 self.finish();
                 if generation == self.updates_generation {
                     self.updates = Loading::Ready(list);
+                    self.updates_warning = warning;
                 }
                 Task::none()
             }
@@ -1071,6 +1080,11 @@ impl Application for App {
 
             // --- Assistant de premier demarrage ---
             Message::AssistantRestart => {
+                // Pendant que l'assistant installe: ses choix et son bilan
+                // seraient remis a zero sous une installation qui continue.
+                if self.op_running() {
+                    return Task::none();
+                }
                 self.assistant_step = 0;
                 self.selection = crate::assistant::Selection::default();
                 self.assistant_bilan = None;

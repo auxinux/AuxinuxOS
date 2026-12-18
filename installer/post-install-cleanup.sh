@@ -224,6 +224,20 @@ if chroot "${TARGET_ROOT}" id -u "${LIVE_USER}" >/dev/null 2>&1; then
   if [[ "${LIVE_USER}" != "${AUXINUX_KEEP_USER:-}" ]]; then
     chroot "${TARGET_ROOT}" userdel -r "${LIVE_USER}" 2>/dev/null || \
       chroot "${TARGET_ROOT}" userdel "${LIVE_USER}" || true
+    # userdel peut echouer (processus du compte encore vivant dans le chroot,
+    # verrou sur /etc/passwd): son echec etait AVALE, et la machine installee
+    # gardait un compte au mot de passe connu, membre de sudo (audit du
+    # 2026-12-18). S'il est encore la: plus aucune connexion possible, et on le
+    # dit. Le sudoers sans mot de passe du live est retire plus haut.
+    if chroot "${TARGET_ROOT}" id -u "${LIVE_USER}" >/dev/null 2>&1; then
+      echo "post-install-cleanup: AVERTISSEMENT: le compte live « ${LIVE_USER} » n'a pas pu etre supprime; il est verrouille." >&2
+      chroot "${TARGET_ROOT}" usermod --lock --expiredate 1 --shell /usr/sbin/nologin "${LIVE_USER}" \
+        || chroot "${TARGET_ROOT}" passwd -l "${LIVE_USER}" \
+        || { echo "post-install-cleanup: ECHEC: compte live « ${LIVE_USER} » ni supprime ni verrouille." >&2; exit 1; }
+      for g in sudo adm; do
+        chroot "${TARGET_ROOT}" gpasswd -d "${LIVE_USER}" "${g}" >/dev/null 2>&1 || true
+      done
+    fi
   fi
 fi
 

@@ -38,6 +38,17 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.19" date="2026-12-18">
+      <description>
+        <p>
+          Security and reliability audit: privileged actions always run
+          programs by absolute path, repository changes go through the
+          dedicated root helper, a custom repository typed on one line no
+          longer breaks apt, update checks work in a French session and a
+          failed check is no longer shown as "up to date".
+        </p>
+      </description>
+    </release>
     <release version="0.2.18" date="2026-12-17">
       <description>
         <p>

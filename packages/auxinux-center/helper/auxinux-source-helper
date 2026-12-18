@@ -17,6 +17,13 @@ set -euo pipefail
 
 KEYRING_DIR="/etc/apt/keyrings"
 SOURCES_DIR="/etc/apt/sources.list.d"
+APT_GET_OVERRIDE=""
+# Banc d'essai seulement (tests/test-source-helper.sh): jamais en root.
+if [[ "${EUID}" -ne 0 ]]; then
+  KEYRING_DIR="${AUXINUX_KEYRING_DIR:-${KEYRING_DIR}}"
+  SOURCES_DIR="${AUXINUX_SOURCES_DIR:-${SOURCES_DIR}}"
+  APT_GET_OVERRIDE="${AUXINUX_APT_GET:-}"
+fi
 
 die() {
   echo "auxinux-source-helper: $*" >&2
@@ -26,7 +33,9 @@ die() {
 # Le vrai binaire apt-get (detourne vers le wrapper auxi sur le systeme
 # installe).
 apt_get_bin() {
-  if [[ -x /usr/lib/auxinux/apt-real/apt-get ]]; then
+  if [[ -n "${APT_GET_OVERRIDE}" ]]; then
+    printf '%s' "${APT_GET_OVERRIDE}"
+  elif [[ -x /usr/lib/auxinux/apt-real/apt-get ]]; then
     printf '%s' /usr/lib/auxinux/apt-real/apt-get
   else
     printf '%s' apt-get
@@ -35,6 +44,19 @@ apt_get_bin() {
 
 valid_name() {
   [[ "$1" =~ ^[A-Za-z0-9_-]{1,64}$ ]]
+}
+
+# Noms reserves: un depot « custom » nomme comme une source du systeme
+# ECRASAIT son fichier (virtua.sources, conffile d'auxinuxos-release;
+# auxinux-debian.sources: plus aucune mise a jour de Debian) et sa cle. Les
+# identifiants des depots connus sont reserves aussi: leur cle et son
+# condensat epingle ne doivent venir que de la table ci-dessous.
+reserved_name() {
+  case "${1,,}" in
+    auxinux*|debian*|virtua|brave-browser-release) return 0 ;;
+    vscode|docker|mozilla|mullvad|signal) return 0 ;;
+  esac
+  return 1
 }
 
 valid_key_url() {
@@ -46,19 +68,74 @@ valid_key_url() {
 # Corps deb822: seuls les champs compris par AuxiNuxOS, aucun caractere de
 # controle. Revalide ICI meme si le centre valide deja: c'est ce cote-ci qui
 # s'execute en root, et c'est donc le seul controle qui compte.
+#
+# Les VALEURS sont verifiees aussi (audit du 2026-12-18). Le champ du centre
+# tient sur une ligne, et son exemple (« Types: deb / URIs: ... / Suites: ... »)
+# etait accepte tel quel: la ligne commence bien par « Types: ». apt lisait un
+# type « deb / URIs: ... », refusait TOUTES les sources, et plus aucune mise a
+# jour ne passait tant que le fichier restait la. Un champ par ligne, chaque
+# valeur dans sa forme, Types + URIs + Suites obligatoires.
+valid_tokens() { # MOTIF VALEUR: au moins un mot, tous conformes
+  local pattern="$1" token
+  local -a tokens
+  read -r -a tokens <<<"$2"
+  [[ ${#tokens[@]} -gt 0 ]] || return 1
+  for token in "${tokens[@]}"; do
+    [[ "${token}" =~ ${pattern} ]] || return 1
+  done
+}
+
 valid_body() {
-  local body="$1" line
+  local body="$1" line field value
+  local seen=" " suites_end_slash=0
   [[ -n "${body}" && "${#body}" -le 4096 ]] || return 1
   while IFS= read -r line; do
     line="${line%$'\r'}"
     [[ -n "${line//[[:space:]]/}" ]] || continue
     [[ "${line}" == *[$'\x01'-$'\x08'$'\x0b'$'\x0c'$'\x0e'-$'\x1f']* ]] && return 1
-    case "${line}" in
-      Types:*|URIs:*|Suites:*|Components:*|Architectures:*|Signed-By:*|Enabled:*) ;;
+    [[ "${line}" == *:* ]] || return 1
+    field="${line%%:*}"
+    value="${line#*:}"
+    # Un champ, une fois.
+    [[ "${seen}" != *" ${field} "* ]] || return 1
+    seen+="${field} "
+    case "${field}" in
+      Types) valid_tokens '^deb(-src)?$' "${value}" || return 1 ;;
+      URIs) valid_tokens '^https?://[A-Za-z0-9._~%/?=&+:@-]+$' "${value}" || return 1 ;;
+      Suites)
+        valid_tokens '^[A-Za-z0-9._/-]+$' "${value}" || return 1
+        [[ "${value}" =~ /[[:space:]]*$ ]] && suites_end_slash=1 ;;
+      Components) valid_tokens '^[A-Za-z0-9._/-]+$' "${value}" || return 1 ;;
+      Architectures) valid_tokens '^[a-z0-9-]+$' "${value}" || return 1 ;;
+      Signed-By) valid_tokens '^/[A-Za-z0-9._/-]+$' "${value}" || return 1 ;;
+      Enabled) valid_tokens '^(yes|no)$' "${value}" || return 1 ;;
       *) return 1 ;;
     esac
   done <<<"${body}"
+  [[ "${seen}" == *" Types "* && "${seen}" == *" URIs "* && "${seen}" == *" Suites "* ]] || return 1
+  # Components est obligatoire, sauf pour un depot « a plat » (suite en « / »).
+  [[ "${seen}" == *" Components "* || "${suites_end_slash}" -eq 1 ]] || return 1
   return 0
+}
+
+# Fichier de /etc/apt/sources.list.d designe par le centre (activer,
+# desactiver, retirer): un nom seul, jamais un chemin.
+valid_source_file() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(list|sources)(\.disabled)?$ ]] && [[ "$1" != *..* ]]
+}
+
+# Sources du systeme: jamais retirees par le centre (meme regle que
+# l'interface, qui ne propose pas le bouton -- mais c'est ici qu'elle compte).
+protected_source() {
+  case "${1,,}" in
+    auxinux*) return 0 ;;
+  esac
+  return 1
+}
+
+# apt sait-il encore lire ses sources ? (analyse seule, sans reseau)
+sources_readable() {
+  "$(apt_get_bin)" -o Debug::NoLocking=1 indextargets >/dev/null 2>&1
 }
 
 # Depots connus. Table cote root: le centre ne transmet qu'un identifiant.
@@ -115,7 +192,11 @@ install_key() {
   # shellcheck disable=SC2064
   trap "rm -f '${tmp}'" EXIT
 
-  curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${tmp}" \
+  # --proto-redir: sans lui, -L suit une redirection vers http:// (seule
+  # l'URL de depart etait tenue a https). Taille et duree bornees: c'est une
+  # cle, pas un telechargement.
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
+    --max-time 60 --max-filesize 1048576 "${url}" -o "${tmp}" \
     || die "telechargement de la cle impossible: ${url}"
 
   [[ -s "${tmp}" ]] || die "cle vide: ${url}"
@@ -143,8 +224,27 @@ write_sources() {
   local name="$1" body="$2"
   local dest="${SOURCES_DIR}/${name}.sources"
   install -d -m 0755 "${SOURCES_DIR}"
-  printf '%s\n' "${body}" >"${dest}"
-  chmod 0644 "${dest}"
+  # Dernier filet: si apt lisait ses sources AVANT et ne les lit plus APRES,
+  # la nouvelle est retiree (l'ancienne remise). Un depot refuse vaut mieux
+  # qu'un systeme qui ne se met plus a jour.
+  local readable_before=0 backup=""
+  if sources_readable; then readable_before=1; fi
+  if [[ -e "${dest}" ]]; then
+    backup="$(mktemp "${SOURCES_DIR}/.${name}.old.XXXXXX")"
+    cp -p -- "${dest}" "${backup}"
+  fi
+  # Fichier temporaire puis renommage: apt ne lit jamais une source a moitie
+  # ecrite. Le nom commence par un point et n'a pas l'extension .sources: apt
+  # l'ignore sans avertissement.
+  local tmp
+  tmp="$(mktemp "${SOURCES_DIR}/.${name}.XXXXXX")"
+  printf '%s\n' "${body}" >"${tmp}" && chmod 0644 "${tmp}" && mv -f "${tmp}" "${dest}" \
+    || { rm -f "${tmp}" "${backup}"; die "ecriture de ${dest} impossible"; }
+  if [[ "${readable_before}" -eq 1 ]] && ! sources_readable; then
+    if [[ -n "${backup}" ]]; then mv -f -- "${backup}" "${dest}"; else rm -f -- "${dest}"; fi
+    die "apt refuse ce depot (champs deb822 invalides): rien n'a ete change"
+  fi
+  [[ -z "${backup}" ]] || rm -f -- "${backup}"
 }
 
 install -d -m 0755 "${KEYRING_DIR}"
@@ -166,6 +266,7 @@ case "${1:-}" in
     key_url="${3:-}"
     body="${4:-}"
     valid_name "${name}" || die "nom de depot invalide"
+    reserved_name "${name}" && die "nom de depot reserve au systeme: ${name}"
     valid_body "${body}" || die "corps de depot invalide"
     if [[ -n "${key_url}" ]]; then
       valid_key_url "${key_url}" || die "URL de cle invalide (https:// requis)"
@@ -174,8 +275,53 @@ case "${1:-}" in
     write_sources "${name}" "${body}"
     ;;
 
+  # Activer / desactiver / retirer une source existante. Avant l'audit du
+  # 2026-12-18, le centre lancait `pkexec mv` et `pkexec rm` sur des chemins
+  # qu'il composait lui-meme: action polkit generique (invite « executer mv »,
+  # sans rapport avec ce qui etait demande), aucun controle cote root, et un
+  # second mot de passe pour rafraichir les listes.
+  enable|disable)
+    file="${2:-}"
+    valid_source_file "${file}" || die "nom de fichier de depot invalide"
+    base="${file%.disabled}"
+    if [[ "$1" == enable ]]; then
+      if [[ -e "${SOURCES_DIR}/${base}.disabled" ]]; then
+        mv -f -- "${SOURCES_DIR}/${base}.disabled" "${SOURCES_DIR}/${base}"
+      fi
+      [[ -e "${SOURCES_DIR}/${base}" ]] || die "depot introuvable: ${base}"
+      # Une source deb822 peut aussi etre coupee par son champ « Enabled: no »:
+      # le centre l'affichait desactivee, et l'interrupteur ne faisait rien.
+      if [[ "${base}" == *.sources && ! -L "${SOURCES_DIR}/${base}" ]]; then
+        sed -i -E 's/^[Ee]nabled:[[:space:]]*([Nn]o|[Ff]alse|0)[[:space:]]*$/Enabled: yes/' "${SOURCES_DIR}/${base}"
+      fi
+    else
+      if [[ -e "${SOURCES_DIR}/${base}" ]]; then
+        mv -f -- "${SOURCES_DIR}/${base}" "${SOURCES_DIR}/${base}.disabled"
+      fi
+    fi
+    ;;
+
+  remove)
+    file="${2:-}"
+    valid_source_file "${file}" || die "nom de fichier de depot invalide"
+    base="${file%.disabled}"
+    protected_source "${base}" && die "depot du systeme protege (non supprimable)"
+    rm -f -- "${SOURCES_DIR}/${base}" "${SOURCES_DIR}/${base}.disabled"
+    # La cle et son condensat epingle, poses par « preset » ou « custom » sous
+    # le meme nom: sans cela, un depot retire laissait sa cle de confiance, et
+    # un rajout apres une rotation de cle legitime etait refuse a jamais.
+    stem="${base%.sources}"
+    stem="${stem%.list}"
+    if valid_name "${stem}" && ! protected_source "${stem}"; then
+      case "${stem,,}" in
+        debian*|virtua|brave-browser-release) ;;
+        *) rm -f -- "${KEYRING_DIR}/${stem}.asc" "${KEYRING_DIR}/${stem}.asc.sha256" ;;
+      esac
+    fi
+    ;;
+
   *)
-    die "usage: auxinux-source-helper preset ID | custom NOM URL_CLE CORPS"
+    die "usage: auxinux-source-helper preset ID | custom NOM URL_CLE CORPS | enable FICHIER | disable FICHIER | remove FICHIER"
     ;;
 esac
 

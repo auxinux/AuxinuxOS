@@ -71,6 +71,17 @@ check "instantane demarre refuse" "${rc}" "65"
 check "instantane demarre: rien supprime" "$(cat "${CALLS}")" ""
 run delete 5
 check "un autre reste supprimable" "${rc}" "0"
+# Audit du 2026-12-18: « 07 » designait le meme instantane sans etre refuse,
+# et demarre sur le « post » 6, supprimer le « pre » 5 emportait le 6.
+run delete 07
+check "instantane demarre refuse aussi sous la forme 07" "${rc}" "65"
+check "07: rien supprime" "$(cat "${CALLS}")" ""
+printf 'BOOT_IMAGE=/@snapshots/6/snapshot/boot/vmlinuz rootflags=subvol=@snapshots/6/snapshot auxinux.snapshot=1\n' >"${AUXI_PROC_CMDLINE}"
+run delete 5
+check "le « pre » dont le « post » est demarre est refuse" "${rc}" "65"
+check "paire demarree: rien supprime" "$(cat "${CALLS}")" ""
+run delete 00
+check "00 refuse comme 0" "${rc}" "64"
 run bidule
 check "sous-commande inconnue" "${rc}" "64"
 

@@ -237,7 +237,28 @@ pub fn regler_horloge() -> bool {
     if (serveur - local).abs() < 120 {
         return false;
     }
+    // L'en-tete n'est pas authentifie: quiconque se trouve sur le chemin peut
+    // y ecrire une date. Jamais une heure ANTERIEURE a la construction de
+    // l'image: elle rendrait valides des certificats expires depuis.
+    if !date_serveur_plausible(serveur, plancher_horloge()) {
+        return false;
+    }
     run("date", &["-u", "-s", &format!("@{serveur}")]).ok
+}
+
+/// Date de construction de l'image (os-release y est ecrit): aucune heure
+/// honnete ne la precede. 0 si elle est illisible.
+fn plancher_horloge() -> i64 {
+    std::fs::metadata("/usr/lib/os-release")
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn date_serveur_plausible(serveur: i64, plancher: i64) -> bool {
+    serveur >= plancher
 }
 
 /// Valeur de l'en-tete `Date` d'une reponse HTTP (nom insensible a la casse).
@@ -452,9 +473,85 @@ pub fn utilisateur_valide(nom: &str) -> bool {
         && !matches!(nom, "root" | "nobody" | "auxinux")
 }
 
+/// Un compte ou un groupe du systeme (daemon, sddm, sudo, video...): useradd
+/// le refuserait au milieu de l'installation, disque deja efface. Le live est
+/// la meme image que celle qui sera copiee: ses fichiers font foi. Le moteur
+/// revalide (getent).
+pub fn nom_reserve(nom: &str) -> bool {
+    ["/etc/passwd", "/etc/group"]
+        .iter()
+        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| contient_nom(&t, nom)))
+}
+
+/// `nom` est le premier champ d'une ligne de passwd ou de group.
+pub fn contient_nom(texte: &str, nom: &str) -> bool {
+    texte.lines().any(|l| l.split(':').next() == Some(nom))
+}
+
+/// Ce que devient une phrase de passe au DEMARRAGE: GRUB la demande avant de
+/// charger le systeme, avec un clavier americain (QWERTY), quelle que soit la
+/// disposition choisie dans l'installateur.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PhraseDemarrage {
+    /// Memes touches qu'ici.
+    Sure,
+    /// Tapable, mais ces caracteres ne sont pas sur les memes touches.
+    Deplacee(Vec<char>),
+    /// Ces caracteres n'existent pas sur un clavier americain.
+    Impossible(Vec<char>),
+}
+
+/// Caracteres dont la touche est la meme dans la disposition `c` et sur un
+/// clavier americain. Prudent: dans le doute, le caractere est « deplace ».
+fn meme_touche(ch: char, c: &Clavier) -> bool {
+    if ch == ' ' {
+        return true;
+    }
+    match c.disposition {
+        // Reference de GRUB.
+        "us" => ch.is_ascii_graphic(),
+        // AZERTY: A/Q, Z/W et M sont ailleurs, et les chiffres se tapent
+        // avec Majuscule.
+        "fr" | "be" => {
+            ch.is_ascii_alphabetic() && !matches!(ch.to_ascii_lowercase(), 'a' | 'q' | 'z' | 'w' | 'm')
+        }
+        // QWERTZ: Y et Z inverses.
+        "ch" | "de" => ch.is_ascii_alphanumeric() && !matches!(ch.to_ascii_lowercase(), 'y' | 'z'),
+        // QWERTY (Canada, Royaume-Uni...): lettres et chiffres aux memes
+        // places; la ponctuation, non.
+        _ => ch.is_ascii_alphanumeric(),
+    }
+}
+
+pub fn phrase_au_demarrage(phrase: &str, c: &Clavier) -> PhraseDemarrage {
+    let mut impossibles: Vec<char> = Vec::new();
+    let mut deplaces: Vec<char> = Vec::new();
+    for ch in phrase.chars() {
+        let liste = if !(ch == ' ' || ch.is_ascii_graphic()) {
+            &mut impossibles
+        } else if !meme_touche(ch, c) {
+            &mut deplaces
+        } else {
+            continue;
+        };
+        if !liste.contains(&ch) {
+            liste.push(ch);
+        }
+    }
+    if !impossibles.is_empty() {
+        PhraseDemarrage::Impossible(impossibles)
+    } else if !deplaces.is_empty() {
+        PhraseDemarrage::Deplacee(deplaces)
+    } else {
+        PhraseDemarrage::Sure
+    }
+}
+
 pub fn nom_machine_valide(nom: &str) -> bool {
     let b = nom.as_bytes();
-    !b.is_empty()
+    // « localhost » ecrirait « 127.0.1.1 localhost » dans /etc/hosts.
+    !matches!(nom.to_ascii_lowercase().as_str(), "localhost" | "localdomain" | "ip6-localhost" | "ip6-loopback")
+        && !b.is_empty()
         && b.len() <= 63
         && b[0].is_ascii_alphanumeric()
         && b[b.len() - 1].is_ascii_alphanumeric()
@@ -684,5 +781,44 @@ mod tests {
             1,
             "cle injectee par un retour a la ligne"
         );
+    }
+
+    /// Audit du 2026-12-18: GRUB demande la phrase de passe avec un clavier
+    /// americain. Une phrase tapee en AZERTY, ou avec un accent, verrouillait
+    /// la machine au premier demarrage.
+    #[test]
+    fn the_passphrase_is_checked_against_the_grub_keyboard() {
+        let ca = &CLAVIERS[0];
+        let us = &CLAVIERS[1];
+        let fr = &CLAVIERS[4];
+        let ch = &CLAVIERS[6];
+        assert_eq!((ca.disposition, us.disposition, fr.disposition, ch.disposition), ("ca", "us", "fr", "ch"));
+        assert_eq!(phrase_au_demarrage("Soleil rouge 42", ca), PhraseDemarrage::Sure);
+        assert_eq!(phrase_au_demarrage("p@ss/word!", us), PhraseDemarrage::Sure);
+        assert_eq!(phrase_au_demarrage("p@ss/word", ca), PhraseDemarrage::Deplacee(vec!['@', '/']));
+        assert_eq!(phrase_au_demarrage("été 2026", ca), PhraseDemarrage::Impossible(vec!['é']));
+        assert_eq!(phrase_au_demarrage("été 2026", us), PhraseDemarrage::Impossible(vec!['é']));
+        assert_eq!(phrase_au_demarrage("maison1", fr), PhraseDemarrage::Deplacee(vec!['m', 'a', '1']));
+        assert_eq!(phrase_au_demarrage("bonjour", fr), PhraseDemarrage::Sure);
+        assert_eq!(phrase_au_demarrage("lynx zoo 7", ch), PhraseDemarrage::Deplacee(vec!['y', 'z']));
+    }
+
+    #[test]
+    fn system_names_and_localhost_are_refused() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1::/:/usr/sbin/nologin\nsddm:x:110:117::/var/lib/sddm:/bin/false\n";
+        assert!(contient_nom(passwd, "sddm"));
+        assert!(contient_nom("sudo:x:27:auxinux\nvideo:x:44:\n", "video"));
+        assert!(!contient_nom(passwd, "marie"));
+        assert!(!contient_nom(passwd, "sdd"), "un prefixe n'est pas le nom");
+        assert!(nom_machine_valide("portable-marie"));
+        assert!(!nom_machine_valide("localhost"));
+        assert!(!nom_machine_valide("LocalHost"));
+    }
+
+    #[test]
+    fn a_server_date_before_the_image_build_is_refused() {
+        assert!(date_serveur_plausible(1_800_000_000, 1_790_000_000));
+        assert!(!date_serveur_plausible(1_500_000_000, 1_790_000_000));
+        assert!(date_serveur_plausible(1_500_000_000, 0), "plancher illisible: pas de refus");
     }
 }

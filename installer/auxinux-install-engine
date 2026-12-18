@@ -68,9 +68,24 @@ erreur() {
   echo "auxinux-erreur:$*" >&2
   exit 1
 }
-trap 'erreur "commande en echec a la ligne ${LINENO}: ${BASH_COMMAND}"' ERR
+# Une commande lancee par run() ou dans_cible() echouait TOUJOURS « a la ligne
+# 77: "$@" » -- la ligne de run() elle-meme, qui ne dit rien (audit du
+# 2026-12-18). On remonte a l'appelant et on nomme la commande.
+DERNIERE_COMMANDE=""
+sur_erreur() {
+  local ligne="$1" commande="$2" i
+  for ((i = 1; i < ${#FUNCNAME[@]}; i++)); do
+    case "${FUNCNAME[i]}" in
+      run|dans_cible) ligne="${BASH_LINENO[i]}"; commande="${DERNIERE_COMMANDE}" ;;
+      *) break ;;
+    esac
+  done
+  erreur "commande en echec a la ligne ${ligne}: ${commande}"
+}
+trap 'sur_erreur "${LINENO}" "${BASH_COMMAND}"' ERR
 
 run() {
+  DERNIERE_COMMANDE="$*"
   if [[ "${SIMULER}" -eq 1 ]]; then
     echo "SIMULATION: $*"
   else
@@ -142,9 +157,20 @@ VARIANTE="$(val VARIANTE_CLAVIER)"
 [[ "${CLAVIER}" =~ ^[a-z]{2,3}$ && "${VARIANTE}" =~ ^[a-z0-9_-]*$ ]] || erreur "clavier invalide"
 NOM_MACHINE="$(val NOM_MACHINE)"
 [[ "${NOM_MACHINE}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || erreur "nom de machine invalide"
+# « localhost » ecrirait « 127.0.1.1 localhost » dans /etc/hosts.
+case "${NOM_MACHINE,,}" in localhost|localdomain|ip6-localhost|ip6-loopback) erreur "nom de machine reserve: ${NOM_MACHINE}" ;; esac
 UTILISATEUR="$(val UTILISATEUR)"
 [[ "${UTILISATEUR}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || erreur "nom d'utilisateur invalide"
 case "${UTILISATEUR}" in root|nobody|auxinux) erreur "nom d'utilisateur reserve: ${UTILISATEUR}" ;; esac
+# Un compte ou un GROUPE du systeme (daemon, sddm, sudo, video, users...):
+# useradd echouait a l'etape 4, disque deja efface (audit du 2026-12-18).
+# Le compte live « auxinux » est refuse plus haut; les autres sont ceux de
+# l'image, la meme que celle qui sera copiee.
+if [[ "${SIMULER}" -eq 0 ]] || [[ -n "${AUXINUX_SIMULATION_COMPTES:-}" ]]; then
+  if getent passwd "${UTILISATEUR}" >/dev/null 2>&1 || getent group "${UTILISATEUR}" >/dev/null 2>&1; then
+    erreur "nom d'utilisateur reserve: ${UTILISATEUR}"
+  fi
+fi
 NOM_COMPLET="$(val NOM_COMPLET)"
 [[ "${NOM_COMPLET}" != *[:,$'\n']* ]] || erreur "le nom complet ne peut pas contenir « : » ni « , »"
 [[ -s "$(val MOT_DE_PASSE)" ]] || erreur "mot de passe absent"
@@ -227,6 +253,11 @@ run sgdisk -n1:0:+1M -t1:ef02 -c1:bios_grub \
            -n2:0:+512M -t2:ef00 -c2:EFI \
            -n3:0:0 -t3:8300 -c3:AuxiNuxOS "${DISQUE}"
 run partprobe "${DISQUE}"
+run udevadm settle
+# Les nouvelles partitions peuvent commencer la ou une ancienne laissait une
+# signature (LVM, RAID, LUKS): udev l'activerait, et le noyau tiendrait la
+# partition occupee au moment de la formater.
+run wipefs -a "${P_EFI}" "${P_RACINE}"
 run udevadm settle
 run mkfs.vfat -F 32 -n EFI "${P_EFI}"
 
@@ -344,7 +375,12 @@ if [[ "${CHIFFREMENT}" -eq 1 ]]; then
   # Une seule phrase de passe a taper, dans GRUB: l'initramfs deverrouille
   # ensuite avec une cle stockee DANS la racine chiffree (meme principe que
   # le module luksbootkeyfile de Calamares).
-  run dd if=/dev/urandom of="${TARGET}/crypto_keyfile.bin" bs=512 count=4 status=none
+  if [[ "${SIMULER}" -eq 1 ]]; then
+    echo "SIMULATION: dd if=/dev/urandom of=${TARGET}/crypto_keyfile.bin bs=512 count=4 status=none"
+  else
+    # umask: le fichier n'est jamais lisible par d'autres, meme un instant.
+    ( umask 077; dd if=/dev/urandom of="${TARGET}/crypto_keyfile.bin" bs=512 count=4 status=none )
+  fi
   run chmod 000 "${TARGET}/crypto_keyfile.bin"
   run cryptsetup luksAddKey --batch-mode --pbkdf pbkdf2 --key-file "$(val CLE_LUKS)" \
     "${P_RACINE}" "${TARGET}/crypto_keyfile.bin"
@@ -498,6 +534,26 @@ if [[ "${EFI}" -eq 1 ]]; then
 else
   # Jamais en arm64: refuse plus haut, avant toute action sur le disque.
   dans_cible grub-install --target=i386-pc "${DISQUE}"
+  # Dire a grub-pc OU GRUB est installe. Sans cette reponse debconf, la
+  # premiere mise a jour du paquet grub-pc ECHOUE hors terminal (« You must
+  # correct your GRUB install devices before proceeding », exit 1 du postinst):
+  # l'etape « mises-a-jour » ci-dessous, puis toute mise a jour du systeme
+  # installe (audit du 2026-12-18, lu dans le postinst de grub-pc 2.12-9).
+  # Chemin by-id quand il existe: /dev/sdX peut changer d'un demarrage a
+  # l'autre. APRES notre grub-install: le postinst s'en sert a son tour.
+  cible_grub="${DISQUE}"
+  for lien in /dev/disk/by-id/*; do
+    [[ -L "${lien}" && "$(readlink -f "${lien}")" == "${DISQUE}" ]] || continue
+    cible_grub="${lien}"
+    break
+  done
+  if [[ "${SIMULER}" -eq 1 ]]; then
+    echo "SIMULATION: debconf-set-selections grub-pc/install_devices=${cible_grub}"
+  else
+    printf 'grub-pc grub-pc/install_devices multiselect %s\n' "${cible_grub}" \
+      | chroot "${TARGET}" debconf-set-selections \
+      || echo "AVERTISSEMENT: grub-pc/install_devices non pose; « sudo auxi repair » le posera."
+  fi
 fi
 dans_cible grub-mkconfig -o /boot/grub/grub.cfg
 
@@ -507,8 +563,19 @@ if [[ "${EN_LIGNE}" -eq 1 ]]; then
   etape "mises-a-jour"
   # Pas d'instantane pendant l'installation: snapper n'est configure qu'a
   # l'etape suivante, et il n'y a rien a proteger encore.
-  dans_cible env AUXI_NO_SNAPSHOT=1 /usr/bin/auxi --yes --progress update --deb
-  dans_cible env AUXI_NO_SNAPSHOT=1 /usr/bin/auxi --yes --progress upgrade --deb
+  #
+  # Un echec ici (reseau coupe, miroir en cours de synchronisation) N'ARRETE
+  # PLUS l'installation: a ce stade le disque demarre deja, mais le compte du
+  # live et sa connexion automatique y sont encore -- c'est l'etape
+  # « finalisation » qui les retire. S'arreter laissait une machine
+  # « installee » avec le compte « auxinux » et son mot de passe connu (audit
+  # du 2026-12-18). Les mises a jour seront proposees au premier demarrage.
+  if ! dans_cible env AUXI_NO_SNAPSHOT=1 /usr/bin/auxi --yes --progress update --deb \
+     || ! dans_cible env AUXI_NO_SNAPSHOT=1 /usr/bin/auxi --yes --progress upgrade --deb; then
+    echo "Les mises a jour n'ont pas pu etre installees; elles seront proposees au premier demarrage."
+    # Une transaction interrompue ne doit pas rester a moitie configuree.
+    dans_cible env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
+  fi
 
   if [[ "${#APPLICATIONS[@]}" -gt 0 ]]; then
     etape "applications"

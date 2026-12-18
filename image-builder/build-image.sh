@@ -97,8 +97,14 @@ mount_chroot_api_filesystems() {
 
   if ! sudo mountpoint -q "${ROOTFS_DIR}/dev"; then
     sudo mount --rbind /dev "${ROOTFS_DIR}/dev"
-    sudo mount --make-rslave "${ROOTFS_DIR}/dev" >/dev/null 2>&1 || true
     CHROOT_MOUNTS+=("${ROOTFS_DIR}/dev")
+    # Sans « rslave », le `umount -R` de fin de construction se PROPAGE a
+    # l'hote et demonte son /dev/pts et son /dev/shm: on n'avance pas.
+    if ! sudo mount --make-rslave "${ROOTFS_DIR}/dev"; then
+      echo "mount --make-rslave ${ROOTFS_DIR}/dev a echoue: construction interrompue" >&2
+      sudo umount -l "${ROOTFS_DIR}/dev" >/dev/null 2>&1 || true
+      exit 71
+    fi
   fi
 }
 
@@ -120,7 +126,13 @@ trap cleanup_chroot_api_filesystems EXIT
 # peripheriques de l'HOTE de build. On demonte donc d'abord, et on abandonne
 # plutot que d'effacer si un montage resiste.
 purge_build_dir() {
-  local target="$1" mnt
+  local target mnt
+  # Chemin CANONIQUE: findmnt rend des chemins canoniques, et la comparaison
+  # ci-dessous est textuelle. Avec « --work-dir /mnt/build/x/ » (barre finale
+  # de la completion), un lien symbolique ou un chemin relatif, aucun montage
+  # n'etait trouve et le rm -rf traversait le /dev de l'hote (audit du
+  # 2026-12-18).
+  target="$(realpath -m -- "$1")"
 
   [[ -e "${target}" ]] || return 0
 
@@ -139,9 +151,12 @@ purge_build_dir() {
     exit 73
   fi
 
-  sudo rm -rf "${target}"
+  # --one-file-system: dernier filet, si un montage echappait encore a la
+  # liste, rm ne le traverse pas.
+  sudo rm -rf --one-file-system -- "${target}"
 }
 
+WORK_DIR="$(realpath -m -- "${WORK_DIR}")"
 BUILD_DIR="${WORK_DIR}/${PROFILE}"
 ROOTFS_DIR="${BUILD_DIR}/rootfs"
 ISO_ROOT="${BUILD_DIR}/iso-root"
@@ -273,9 +288,39 @@ DPKG_UNSAFE_IO="/etc/dpkg/dpkg.cfg.d/zz-auxinux-build-unsafe-io"
 sudo install -d -m 0755 "${ROOTFS_DIR}/etc/dpkg/dpkg.cfg.d"
 echo force-unsafe-io | sudo tee "${ROOTFS_DIR}${DPKG_UNSAFE_IO}" >/dev/null
 
+# Aucun service ne demarre dans le chroot. mmdebstrap pose son propre
+# policy-rc.d puis le RETIRE; ensuite, une mise a jour d'un paquet a script
+# d'init (cups, bluez...) sur un rootfs reutilise lancait le demon sur l'HOTE
+# de construction, dans le chroot: le rootfs restait occupe, son demontage
+# echouait en silence, et un --force suivant trouvait /dev encore monte.
+# Retire avant check-rootfs, qui le refuse.
+POLICY_RC_D="/usr/sbin/policy-rc.d"
+printf '#!/bin/sh\nexit 101\n' | sudo tee "${ROOTFS_DIR}${POLICY_RC_D}" >/dev/null
+sudo chmod 0755 "${ROOTFS_DIR}${POLICY_RC_D}"
+
 if [[ -x "${ROOTFS_DIR}/usr/bin/auxi" ]]; then
   echo "==> Temporarily enabling direct APT for build reuse"
   sudo chroot "${ROOTFS_DIR}" /usr/bin/auxi set apt=true
+fi
+
+# Le VRAI apt-get du chroot, toujours sans question. Sur un rootfs reutilise,
+# /usr/bin/apt-get est le wrapper d'auxi: depuis la 0.7.0 il renvoie `update`
+# et `upgrade` vers auxi meme avec apt direct actif, et la mise a jour de la
+# construction devenait un `auxi os upgrade` (nouveaux Recommends, options
+# Dpkg perdues) sans que rien ne le dise (audit du 2026-12-18).
+chroot_apt_get() {
+  local bin="apt-get"
+  if sudo test -x "${ROOTFS_DIR}/usr/lib/auxinux/apt-real/apt-get"; then
+    bin="/usr/lib/auxinux/apt-real/apt-get"
+  fi
+  sudo chroot "${ROOTFS_DIR}" env DEBIAN_FRONTEND=noninteractive "${bin}" "$@"
+}
+
+# Resolveur de l'hote dans le chroot: mmdebstrap le copie a la creation, mais
+# il est vide a la fin de chaque construction (voir plus bas), donc aussi sur
+# un rootfs reutilise.
+if sudo test -f "${ROOTFS_DIR}/etc/resolv.conf" && ! sudo test -L "${ROOTFS_DIR}/etc/resolv.conf"; then
+  sudo cp -L /etc/resolv.conf "${ROOTFS_DIR}/etc/resolv.conf"
 fi
 
 mount_chroot_api_filesystems
@@ -297,13 +342,11 @@ mapfile -t HORS_SOCLE_PRESENTS < <(sudo chroot "${ROOTFS_DIR}" \
   | awk '$2 == "installed" {print $1}')
 if [[ "${#HORS_SOCLE_PRESENTS[@]}" -gt 0 ]]; then
   echo "==> Retrait des applications sorties du socle: ${HORS_SOCLE_PRESENTS[*]}"
-  sudo chroot "${ROOTFS_DIR}" env DEBIAN_FRONTEND=noninteractive \
-    apt-get purge -y "${HORS_SOCLE_PRESENTS[@]}"
+  chroot_apt_get purge -y "${HORS_SOCLE_PRESENTS[@]}"
   # Leurs dependances, installees automatiquement, restaient: le gain de
   # place du retrait de Plasma n'existait que sur un rootfs neuf. Ce que les
   # listes demandent est reinstalle plus bas de toute facon.
-  sudo chroot "${ROOTFS_DIR}" env DEBIAN_FRONTEND=noninteractive \
-    apt-get autoremove --purge -y
+  chroot_apt_get autoremove --purge -y
 fi
 
 echo "==> Configuring APT sources"
@@ -328,7 +371,7 @@ fi
 # exemple apres une construction interrompue -- l'ancienne condition sautait
 # cette etape, apt restait sans index i386, et `apt-get install` echouait sur
 # « Unable to locate package libvulkan1:i386 » sans expliquer pourquoi.
-sudo chroot "${ROOTFS_DIR}" apt-get update
+chroot_apt_get update
 
 # Mise a jour de TOUT le rootfs, pas seulement des paquets des listes.
 #
@@ -342,7 +385,7 @@ sudo chroot "${ROOTFS_DIR}" apt-get update
 # configuration modifie (« end of file on stdin at conffile prompt ») -- c'est
 # le cas de /etc/issue, que l'overlay remplace. Les overlays sont de toute
 # facon reappliques plus bas.
-sudo chroot "${ROOTFS_DIR}" env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+chroot_apt_get upgrade -y \
   -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
 
 # Une SEULE installation, pilotee par les listes de paquets.
@@ -352,13 +395,14 @@ sudo chroot "${ROOTFS_DIR}" env DEBIAN_FRONTEND=noninteractive apt-get upgrade -
 # zenity -- tous deja presents dans les listes. Deux sources de verite pour le
 # meme contenu: un paquet retire d'une liste restait installe, un paquet ajoute
 # a une liste manquait aux rootfs reutilises, et rien ne le signalait.
-sudo chroot "${ROOTFS_DIR}" apt-get install -y --no-install-recommends ${INSTALL_PACKAGES}
+chroot_apt_get install -y --no-install-recommends \
+  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ${INSTALL_PACKAGES}
 
 # q4wine a ete retire de la couche Windows (interface abandonnee en amont, et
 # gestion brute des prefixes). Sur un rootfs reutilise il resterait installe.
-sudo chroot "${ROOTFS_DIR}" apt-get purge -y q4wine 2>/dev/null || true
+chroot_apt_get purge -y q4wine 2>/dev/null || true
 
-sudo chroot "${ROOTFS_DIR}" apt-get autoremove -y --purge
+chroot_apt_get autoremove -y --purge
 
 # Paquets que l'installateur console installe DANS la cible, embarques pour
 # installer SANS Internet. Calamares les telechargeait pendant l'installation
@@ -378,14 +422,14 @@ else
 fi
 for lot in "${LOTS_INSTALLATEUR[@]}"; do
   nom="${lot%%:*}"
-  sudo chroot "${ROOTFS_DIR}" apt-get clean
+  chroot_apt_get clean
   # shellcheck disable=SC2086
-  sudo chroot "${ROOTFS_DIR}" apt-get install --download-only -y --no-install-recommends ${lot#*:}
+  chroot_apt_get install --download-only -y --no-install-recommends ${lot#*:}
   sudo install -d -m 0755 "${ROOTFS_DIR}${PAQUETS_INSTALLATEUR}/${nom}"
   sudo find "${ROOTFS_DIR}/var/cache/apt/archives" -maxdepth 1 -name '*.deb' \
     -exec cp {} "${ROOTFS_DIR}${PAQUETS_INSTALLATEUR}/${nom}/" \;
 done
-sudo chroot "${ROOTFS_DIR}" apt-get clean
+chroot_apt_get clean
 
 # Le bureau vient desormais de Debian: voir package-lists/bureau-auxinux.txt,
 # installe par le bloc apt ci-dessus comme n'importe quel autre paquet.
@@ -411,7 +455,16 @@ echo "==> Installing AuxiNux OS Center"
 cleanup_chroot_api_filesystems
 
 echo "==> Applying overlays and AuxiNux tooling"
-sudo rsync -a "${PROJECT_DIR}/image-builder/overlays/" "${ROOTFS_DIR}/"
+# FAILLE CORRIGEE (audit du 2026-12-18): `rsync -a` recopiait le PROPRIETAIRE
+# et les MODES du checkout sur chaque dossier de l'overlay -- y compris ceux
+# qui existent deja dans le rootfs. Toutes les ISO depuis la premiere avaient
+# donc /, /etc, /usr, /usr/share, /etc/default... au nom de l'UID du compte de
+# construction (1000), en 775: sur la machine installee, c'est le PREMIER
+# COMPTE cree, qui devenait root sans mot de passe (/etc/ld.so.preload).
+# Proprietaire root force, modes fixes; check-rootfs.sh le verifie, et le
+# paquet auxinuxos-release repare les machines deja installees (postinst).
+sudo rsync -rlptD --chown=root:root --chmod=D0755,F0644 \
+  "${PROJECT_DIR}/image-builder/overlays/" "${ROOTFS_DIR}/"
 "${PROJECT_DIR}/image-builder/scripts/install-auxi-cli.sh" "${ROOTFS_DIR}"
 "${PROJECT_DIR}/image-builder/scripts/configure-branding.sh" "${ROOTFS_DIR}"
 sudo chroot "${ROOTFS_DIR}" locale-gen
@@ -653,7 +706,15 @@ cleanup_chroot_api_filesystems
 sudo install -d -m 0755 "${ROOTFS_DIR}/etc/auxinux"
 printf 'APT_ENABLED=1\n' | sudo tee "${ROOTFS_DIR}/etc/auxinux/apt.conf" >/dev/null
 
-sudo rm -f "${ROOTFS_DIR}${DPKG_UNSAFE_IO}"
+sudo rm -f "${ROOTFS_DIR}${DPKG_UNSAFE_IO}" "${ROOTFS_DIR}${POLICY_RC_D}"
+# Le resolv.conf du chroot est celui de l'HOTE de construction (mmdebstrap le
+# copie pour telecharger): l'ISO 0.7.0 publiait le domaine interne et
+# l'adresse du resolveur prive de la machine de construction. Vide: live-boot
+# et NetworkManager l'ecrivent au demarrage. Un lien symbolique (resolvconf,
+# systemd-resolved) est laisse tel quel.
+if sudo test -f "${ROOTFS_DIR}/etc/resolv.conf" && ! sudo test -L "${ROOTFS_DIR}/etc/resolv.conf"; then
+  sudo truncate -s 0 "${ROOTFS_DIR}/etc/resolv.conf"
+fi
 sudo sync -f "${ROOTFS_DIR}/etc"
 
 # Verification AVANT la compression: chaque fonction annoncee a l'utilisateur

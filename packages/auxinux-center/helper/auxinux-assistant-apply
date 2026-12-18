@@ -60,6 +60,13 @@ valid_id() {
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.+_:-]{0,254}$ ]]
 }
 
+# Paquet DEB: en plus, jamais de tiret FINAL. « apt-get install paquet- »
+# RETIRE le paquet: sous une invite qui annonce « installer les applications
+# choisies », `--deb sudo-` desinstallait sudo (audit du 2026-12-18).
+valid_deb() {
+  valid_id "$1" && [[ "$1" != *- ]]
+}
+
 PROFIL=""
 BRAVE_ORIGIN=0
 DEBS=()
@@ -74,7 +81,7 @@ while [[ $# -gt 0 ]]; do
       shift 2 ;;
     --brave-origin) BRAVE_ORIGIN=1; shift ;;
     --deb)
-      valid_id "${2:-}" || die "nom de paquet invalide: ${2:-}"
+      valid_deb "${2:-}" || die "nom de paquet invalide: ${2:-}"
       DEBS+=("$2"); shift 2 ;;
     --flatpak)
       valid_id "${2:-}" || die "identifiant Flatpak invalide: ${2:-}"

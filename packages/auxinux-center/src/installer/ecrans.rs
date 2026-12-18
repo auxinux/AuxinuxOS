@@ -107,6 +107,9 @@ pub struct App {
     disque: Option<usize>,
     chiffrer: bool,
     phrase: [String; 2],
+    /// Phrase pour laquelle l'avertissement « clavier de GRUB » a deja ete
+    /// montre: une seconde Entree sur LA MEME phrase la garde.
+    phrase_avertie: Option<String>,
 
     // Compte: nom complet, utilisateur, machine, mot de passe x2
     champs: [String; 5],
@@ -149,6 +152,7 @@ impl App {
             disque: None,
             chiffrer: false,
             phrase: Default::default(),
+            phrase_avertie: None,
             champs: Default::default(),
             champ: 0,
             utilisateur_modifie: false,
@@ -206,6 +210,10 @@ impl App {
                 if self.fuseaux.is_empty() {
                     self.fuseaux = systeme::fuseaux();
                 }
+                // Le curseur ci-dessous est une position dans la liste
+                // ENTIERE: un filtre reste d'un passage precedent le placait
+                // sur un autre fuseau, ou hors de la liste (Entree sans effet).
+                self.filtre.clear();
                 self.curseur = self.fuseaux.iter().position(|f| *f == self.fuseau).unwrap_or(0);
             }
             Ecran::Clavier => self.curseur = self.clavier,
@@ -444,7 +452,7 @@ impl App {
             KeyCode::Down => self.curseur = (self.curseur + 1).min(n.saturating_sub(1)),
             KeyCode::PageUp => self.curseur = self.curseur.saturating_sub(10),
             KeyCode::PageDown => self.curseur = (self.curseur + 10).min(n.saturating_sub(1)),
-            KeyCode::Char(c) => {
+            KeyCode::Char(c) if Self::est_texte(&k) => {
                 self.filtre.push(c);
                 self.curseur = 0;
             }
@@ -496,8 +504,20 @@ impl App {
         None
     }
 
+    /// Une touche de TEXTE. Ctrl+U ou Alt+B ne sont pas des lettres: elles
+    /// s'ajoutaient au champ -- a un mot de passe masque, sans que rien ne le
+    /// montre (audit du 2026-12-18). AltGr (Ctrl+Alt sur certains terminaux)
+    /// reste du texte: c'est lui qui donne @ ou # sur les claviers canadiens.
+    fn est_texte(k: &KeyEvent) -> bool {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        ctrl == alt
+            || matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric() && !ctrl)
+    }
+
     fn saisir(champ: &mut String, k: &KeyEvent) {
         match k.code {
+            KeyCode::Char(_) if !Self::est_texte(k) => {}
             KeyCode::Char(c) => champ.push(c),
             KeyCode::Backspace => {
                 champ.pop();
@@ -522,9 +542,45 @@ impl App {
                 } else if self.phrase[0] != self.phrase[1] {
                     self.message = self.t("Les deux saisies diffèrent.", "The two entries differ.").into();
                 } else {
-                    self.champ = 0;
-                    let s = self.suivant();
-                    self.aller(s);
+                    // GRUB demande cette phrase AVANT de charger le systeme,
+                    // avec un clavier americain, quelle que soit la
+                    // disposition choisie ici.
+                    let liste = |v: &[char]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
+                    match systeme::phrase_au_demarrage(&self.phrase[0], &CLAVIERS[self.clavier]) {
+                        systeme::PhraseDemarrage::Impossible(v) => {
+                            self.phrase_avertie = None;
+                            self.message = format!(
+                                "{} {}",
+                                self.t(
+                                    "Au démarrage, le clavier est américain (QWERTY): ces caractères ne pourront pas être tapés:",
+                                    "At startup the keyboard is US (QWERTY): these characters cannot be typed:",
+                                ),
+                                liste(&v)
+                            );
+                        }
+                        systeme::PhraseDemarrage::Deplacee(v)
+                            if self.phrase_avertie.as_deref() != Some(self.phrase[0].as_str()) =>
+                        {
+                            self.phrase_avertie = Some(self.phrase[0].clone());
+                            self.message = format!(
+                                "{} {} — {}",
+                                self.t(
+                                    "Attention: au démarrage, le clavier est américain (QWERTY). Ces caractères ne seront pas sur les mêmes touches:",
+                                    "Warning: at startup the keyboard is US (QWERTY). These characters will not be on the same keys:",
+                                ),
+                                liste(&v),
+                                self.t(
+                                    "changez la phrase, ou Entrée de nouveau pour la garder.",
+                                    "change the passphrase, or press Enter again to keep it.",
+                                )
+                            );
+                        }
+                        _ => {
+                            self.champ = 0;
+                            let s = self.suivant();
+                            self.aller(s);
+                        }
+                    }
                 }
             }
             _ => Self::saisir(&mut self.phrase[self.champ.min(1)], &k),
@@ -578,6 +634,12 @@ impl App {
             return Some(self.t(
                 "Nom d'utilisateur: minuscules, chiffres, « - » ou « _ », commençant par une lettre.",
                 "Username: lowercase letters, digits, “-” or “_”, starting with a letter.",
+            ));
+        }
+        if systeme::nom_reserve(&c[1]) {
+            return Some(self.t(
+                "Ce nom d'utilisateur est réservé au système. Choisissez-en un autre.",
+                "This username is reserved by the system. Choose another one.",
             ));
         }
         if !systeme::nom_machine_valide(&c[2]) {
@@ -886,8 +948,8 @@ impl App {
                 f,
                 corps,
                 self.t(
-                    "Phrase de passe du chiffrement. Elle sera demandée à chaque démarrage. PERDUE, vos données sont irrécupérables.",
-                    "Encryption passphrase. It will be asked at every startup. If LOST, your data cannot be recovered.",
+                    "Phrase de passe du chiffrement. Elle sera demandée à chaque démarrage, avec un clavier américain (QWERTY): préférez des lettres sans accent et des chiffres. PERDUE, vos données sont irrécupérables.",
+                    "Encryption passphrase. It will be asked at every startup, with a US (QWERTY) keyboard: prefer unaccented letters and digits. If LOST, your data cannot be recovered.",
                 ),
                 &[self.t("Phrase de passe", "Passphrase"), self.t("Confirmation", "Confirm")],
                 &self.phrase,

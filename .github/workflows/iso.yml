@@ -19,13 +19,17 @@ on:
         type: boolean
         default: true
 
+# Jeton en lecture seule: ces travaux ne publient rien dans le depot.
+permissions:
+  contents: read
+
 jobs:
   iso:
     name: Construction et essai en VM
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Place disque
         # Rootfs (~8 Go), squashfs et ISO (~3 Go chacun), disque de la VM:
@@ -38,16 +42,21 @@ jobs:
           df -h / /mnt
 
       - name: Construction de l'ISO (Debian 13, conteneur privilegie)
+        # La saisie passe par l'environnement, jamais par le texte du script:
+        # interpolee dans `run:`, une edition contenant un guillemet ou $(...)
+        # etait executee par l'executeur.
+        env:
+          AUXINUX_RELEASE: ${{ inputs.release }}
         run: |
           docker run --rm --privileged \
-            -e AUXINUX_RELEASE="${{ inputs.release }}" \
+            -e AUXINUX_RELEASE \
             -v "$PWD:/src" -v /mnt/work:/work \
             debian:trixie bash -c '[ -n "$AUXINUX_RELEASE" ] || unset AUXINUX_RELEASE; bash /src/image-builder/ci/build-iso-in-container.sh'
           sudo chown -R "$(id -u):$(id -g)" image-builder/output
           sudo rm -rf /mnt/work/*/rootfs
           cd image-builder/output && sha256sum *.iso debs/*.deb | tee SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: auxinuxos-iso
           path: |
@@ -76,7 +85,7 @@ jobs:
           cp "$iso" /dev/shm/auxinuxos.iso
           tests/vm-install-now.sh gh /dev/shm/auxinuxos.iso
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && inputs.vm
         with:
           name: vm-captures

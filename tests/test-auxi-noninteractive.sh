@@ -285,6 +285,62 @@ lacks "--flatpak: pas d'apt" "apt-get"
 check "autoremove avec un nom de paquet: refuse" "$?" "64"
 check "  rien n'est lance" "$(wc -l <"${CALLS}" | tr -d ' ')" "0"
 
+echo "== 10. Noms donnes a apt: jamais un motif, jamais un retrait deguise (audit du 2026-12-18) =="
+# apt-get prend « paquet- » pour un RETRAIT, et un nom inconnu pour un motif
+# (« bash* », « ^lib »): `auxi install --deb` pouvait retirer ou installer
+# autre chose que ce qui etait ecrit.
+printf 'DEB_APPS=1\n' >"${APPS_CONF}"
+ASSUME_YES=1 PROGRESS=0
+for nom in 'sudo-' 'bash*' '^lib' 'lib.*' 'a|b' 'x?' '[abc]' 'vlc$'; do
+  check "nom « ${nom} » refuse" "$(deb_arg_ok "${nom}" && echo accepte || echo refuse)" "refuse"
+done
+for nom in vlc libstdc++6 liblzma5:i386 python3.13 g++ 0ad; do
+  check "nom « ${nom} » accepte" "$(deb_arg_ok "${nom}" && echo accepte || echo refuse)" "accepte"
+done
+: >"${CALLS}"
+( set -e; run_install --deb 'sudo-' ) </dev/null >/dev/null 2>&1
+check "install --deb sudo-: refuse" "$?" "64"
+lacks "  apt-get n'est pas lance" "apt-get"
+: >"${CALLS}"
+( set -e; run_uninstall --deb 'lib*' ) </dev/null >/dev/null 2>&1
+check "uninstall --deb lib*: refuse" "$?" "64"
+lacks "  apt-get n'est pas lance" "apt-get"
+: >"${CALLS}"
+( set -e; run_uninstall --deb vlc ) </dev/null >/dev/null 2>&1
+has "un nom exact: motifs d'apt coupes" "-o APT::Cmd::Pattern-Only=true remove -- vlc"
+
+echo "== 11. Un nom que plusieurs applications Flatpak portent n'en choisit aucune =="
+DEUX=$'org.gnome.Calculator\tCalculator\tflathub\norg.kde.kcalc\tKCalc\tflathub\nio.elementary.calculator\tCalculator\tflathub'
+check "« calculator »: deux applications, aucune choisie" "$(pick_flatpak_id calculator <<<"${DEUX}" || echo aucun)" "aucun"
+check "l'identifiant complet reste sans ambiguite" "$(pick_flatpak_id org.gnome.Calculator <<<"${DEUX}")" "org.gnome.Calculator"
+check "un nom porte par une seule application" "$(pick_flatpak_id kcalc <<<"${DEUX}")" "org.kde.kcalc"
+
+echo "== 12. Desinstallation sans option: le DEB seulement si le paquet existe =="
+# Le harnais remplace deja deb_installed (cas 3d): on la remet apres.
+avant_12="$(declare -f deb_installed)"
+deb_installed() { [[ "$1" == htop ]]; }
+FLATPAK_RC=1
+: >"${CALLS}"
+( set -e; run_uninstall htop ) </dev/null >/dev/null 2>&1
+check "paquet DEB installe: retire" "$?" "0"
+has "  par apt-get remove" "remove -- htop"
+: >"${CALLS}"
+out="$( (set -e; run_uninstall org.example.Absente) </dev/null 2>&1)"
+check "ni Flatpak ni DEB sous ce nom: echec dit" "$?" "1"
+lacks "  apt-get ne recoit pas un identifiant Flatpak" "apt-get"
+check "  le message nomme l'element" "$(grep -c 'org.example.Absente' <<<"${out}")" "1"
+FLATPAK_RC=0
+eval "${avant_12}"
+
+echo "== 13. Depots tiers: l'hote reel d'une adresse (identite, port, casse, suite) =="
+APT_ETC="${WORK}/apt-etc"
+mkdir -p "${APT_ETC}/sources.list.d"
+printf 'deb [signed-by=/x arch=amd64] https://deb.debian.org:x@evil.example/debian stable main\n' >"${APT_ETC}/sources.list.d/piege.list"
+printf 'types: deb\nuris: https://un.example.net/a\n https://deux.example.net/b\nsuites: stable\n' >"${APT_ETC}/sources.list.d/suite.sources"
+printf 'Types: deb\nURIs: https://DEP.AUXINUX.CA:443/DEBIAN\nSuites: trixie\n\nTypes: deb\nURIs: https://coupe.example.net\nSuites: x\nEnabled: no\n' >"${APT_ETC}/sources.list.d/auxinux-debian.sources"
+check "les trois hotes tiers, et eux seuls" "$(third_party_sources | cut -f2 | tr '\n' ' ')" "evil.example deux.example.net un.example.net "
+rm -rf "${APT_ETC}"
+
 if [[ "${fail}" -eq 0 ]]; then
   echo "test-auxi-noninteractive: OK"
 else

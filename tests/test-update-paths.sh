@@ -129,6 +129,23 @@ for mode in 0 1; do
   run "${WORK}/bin/apt-get" -y upgrade >/dev/null; check "apt-get -y upgrade -> --yes" "$(last)" "auxi --yes os upgrade"
   run "${WORK}/bin/apt" full-upgrade >/dev/null; check "apt full-upgrade -> auxi os upgrade (ne retire rien)" "$(last)" "auxi os upgrade"
   run "${WORK}/bin/apt-get" -o Debug::NoLocking=1 dist-upgrade >/dev/null; check "-o VALEUR n'est pas la commande" "$(last)" "auxi os upgrade"
+  # Options groupees et formes longues (audit du 2026-12-18): -qy perdait le
+  # « oui », et une SIMULATION (-qs, -o APT::Get::Simulate=1) lancait la vraie
+  # mise a jour.
+  run "${WORK}/bin/apt-get" -qy upgrade >/dev/null; check "-qy -> --yes" "$(last)" "auxi --yes os upgrade"
+  run "${WORK}/bin/apt-get" -yqq dist-upgrade >/dev/null; check "-yqq -> --yes" "$(last)" "auxi --yes os upgrade"
+  run "${WORK}/bin/apt-get" --assume-yes=true upgrade >/dev/null; check "--assume-yes=true -> --yes" "$(last)" "auxi --yes os upgrade"
+  run "${WORK}/bin/apt-get" --assume-yes=false upgrade >/dev/null; check "--assume-yes=false: pas de --yes" "$(last)" "auxi os upgrade"
+  run "${WORK}/bin/apt-get" -o APT::Get::Assume-Yes=true upgrade >/dev/null; check "-o APT::Get::Assume-Yes=true -> --yes" "$(last)" "auxi --yes os upgrade"
+  run "${WORK}/bin/apt-get" -oAPT::Get::Assume-Yes=1 upgrade >/dev/null; check "-oCle=1 colle -> --yes" "$(last)" "auxi --yes os upgrade"
+  run "${WORK}/bin/apt-get" -qq -t trixie upgrade >/dev/null; check "-t VALEUR n'est pas la commande" "$(last)" "auxi os upgrade"
+  for sim in "-qs upgrade" "-su upgrade" "-o APT::Get::Simulate=1 upgrade" "-oAPT::Get::Simulate=true upgrade" \
+             "--simulate=true dist-upgrade" "--option=APT::Get::Download-Only=yes upgrade" "-qd upgrade"; do
+    # shellcheck disable=SC2086
+    run "${WORK}/bin/apt-get" ${sim} >/dev/null
+    if [[ "${mode}" == 1 ]]; then check "simulation « ${sim} »: le vrai apt" "$(last)" "real-apt-get ${sim}"
+    else check "simulation « ${sim} »: jamais auxi" "$(last)" ""; fi
+  done
   export AUXI_WRAPPER_TTY=1
   run "${WORK}/bin/apt" update >/dev/null; check "apt update (terminal) -> auxi update" "$(last)" "auxi update"
   run "${WORK}/bin/apt" -y full-upgrade >/dev/null; check "apt -y full-upgrade (terminal) -> auxi --yes upgrade" "$(last)" "auxi --yes upgrade"

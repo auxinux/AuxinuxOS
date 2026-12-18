@@ -88,6 +88,23 @@ check "AuxiNux Shell redevient le bureau par defaut" "$(grep DefaultSession "${C
 check "purge seulement ce qui est installe" "$(sed -n 1p "${WORK}/apt.log" | grep -o 'purge.*')" "purge plasma-desktop kwin-x11"
 check "puis nettoyage des dependances" "$(sed -n 2p "${WORK}/apt.log" | grep -c 'autoremove --purge')" "1"
 check "verbe inconnu refuse" "$(run "${H}" install-gnome)" "64"
+
+echo "== 3 ter. Jamais de retrait sous une session Plasma ouverte =="
+# Faux loginctl: la session 2 est KDE; la 5 s'est fermee entre la liste et sa
+# lecture (show-session echoue). Avec `pipefail`, cet echec faisait conclure
+# « aucune session Plasma » et le retrait partait (audit du 2026-12-18).
+mkdir -p "${WORK}/bin"
+cat >"${WORK}/bin/loginctl" <<'STUB'
+#!/bin/sh
+case "$1" in
+  list-sessions) printf '2 1000 marie seat0 tty2\n5 1000 marie - -\n' ;;
+  show-session) case "$2" in 2) echo KDE ;; *) exit 1 ;; esac ;;
+esac
+STUB
+chmod +x "${WORK}/bin/loginctl"
+: >"${WORK}/apt.log"
+check "retrait refuse" "$(PATH="${WORK}/bin:${PATH}" run "${H}" remove-plasma)" "65"
+check "rien n'a ete retire" "$(wc -l <"${WORK}/apt.log" | tr -d ' ')" "0"
 unset AUXINUX_SESSION_TEST_APT AUXINUX_SESSION_TEST_DPKG_QUERY
 
 echo "== 4. Politique et paquet =="

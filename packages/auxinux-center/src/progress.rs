@@ -130,16 +130,21 @@ pub fn parse(line: &str) -> Parsed {
 /// `--yes` est indispensable: sans terminal, apt-get repondait « Abandon. » a
 /// sa propre question et toute mise a jour du systeme echouait.
 pub fn auxi(args: &[&str], on_line: &mut dyn FnMut(&str), success: &str) -> ActionResult {
-    let mut full = vec!["auxi", "--yes", "--progress"];
+    // Chemin absolu: voir util::root_program.
+    let mut full = vec!["/usr/bin/auxi", "--yes", "--progress"];
     full.extend_from_slice(args);
-    let (out, recent) = run_tracked("pkexec", &full, on_line);
+    let (out, recent) = run_tracked(crate::util::PKEXEC, &full, on_line);
     conclude(&out, &recent, true, success)
 }
 
 /// Lance un programme privilegie quelconque par pkexec (`args[0]` = chemin du
 /// programme). Utilise par l'assistant de premier demarrage.
 pub fn privileged(args: &[&str], on_line: &mut dyn FnMut(&str), success: &str) -> ActionResult {
-    let (out, recent) = run_tracked("pkexec", args, on_line);
+    let full = match crate::util::pkexec_args(args) {
+        Ok(full) => full,
+        Err(e) => return ActionResult::err(e),
+    };
+    let (out, recent) = run_tracked(crate::util::PKEXEC, &full, on_line);
     conclude(&out, &recent, true, success)
 }
 
