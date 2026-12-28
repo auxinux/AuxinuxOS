@@ -94,6 +94,8 @@ for a in root.findall("action"):
             print(a.find("defaults/" + sys.argv[3]).text)
 PY
 }
+check "auxi: invite traduite" "$(action ca.auxinux.center.auxi path)" "/usr/bin/auxi"
+check "auxi: mot de passe a chaque fois, jamais garde" "$(action ca.auxinux.center.auxi allow_active)" "auth_admin"
 check "refresh: helper d'actualisation" "$(action ca.auxinux.center.refresh path)" "/usr/libexec/auxinux/auxinux-refresh-helper"
 check "refresh: sans mot de passe en session active" "$(action ca.auxinux.center.refresh allow_active)" "yes"
 check "refresh: rien hors session" "$(action ca.auxinux.center.refresh allow_any)" "no"

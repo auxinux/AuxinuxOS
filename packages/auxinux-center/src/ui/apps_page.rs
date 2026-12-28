@@ -248,10 +248,16 @@ fn body(app: &App, installed: bool) -> Element<'_, Message> {
     .into()
 }
 
+/// Icone des applications sans icone connue. Dans le programme, et non prise
+/// dans le theme: « application-x-executable » n'existe qu'en petite taille
+/// dans Breeze, et libcosmic affichait alors son carre « ! », comme une erreur
+/// (vu dans la VM le 2026-12-28).
+const GENERIC_ICON: &[u8] = include_bytes!("../../data/icons/application-generique.svg");
+
 /// Icone d'une application, ou une icone generique.
 pub fn app_icon(path: &str, size: u16) -> Element<'static, Message> {
     if path.is_empty() {
-        crate::ui::icon("application-x-executable", &["package-x-generic"]).size(size).icon().into()
+        widget::icon::from_svg_bytes(GENERIC_ICON).icon().size(size).into()
     } else {
         widget::icon::from_path(path.into()).icon().size(size).into()
     }

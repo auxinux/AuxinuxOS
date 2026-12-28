@@ -583,6 +583,8 @@ pub fn theme_icon(name: &str) -> Option<String> {
             ("icons/hicolor/64x64/apps", "png"),
             ("icons/hicolor/48x48/apps", "png"),
             ("icons/breeze/apps/48", "svg"),
+            // Lanceurs a icone de categorie (« applications-games »).
+            ("icons/breeze/categories/32", "svg"),
             ("pixmaps", "png"),
             ("pixmaps", "svg"),
         ] {
