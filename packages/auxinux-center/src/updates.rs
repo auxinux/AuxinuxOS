@@ -22,7 +22,10 @@ pub const UPDATE_HELPER: &str = "/usr/libexec/auxinux/auxinux-update-helper";
 /// Rafraichit les index de paquets (`auxi update`), sans mot de passe pour la
 /// session active.
 pub fn refresh_indexes(on_line: &mut dyn FnMut(&str)) -> ActionResult {
-    progress::privileged(&[REFRESH_HELPER], on_line, "Listes de paquets à jour")
+    progress::privileged(&[REFRESH_HELPER], on_line, t!(
+        "Listes de paquets à jour",
+        "Package lists up to date"
+    ))
 }
 
 /// Met a jour tout le systeme: applications Flatpak, puis `auxi os upgrade`
@@ -30,14 +33,20 @@ pub fn refresh_indexes(on_line: &mut dyn FnMut(&str)) -> ActionResult {
 /// tirent -- un nouveau noyau --, noyaux d'essai). L'instantane est pose par le
 /// hook dpkg avant la partie DEB.
 pub fn upgrade_all(on_line: &mut dyn FnMut(&str)) -> ActionResult {
-    progress::privileged(&[UPDATE_HELPER, "system"], on_line, "Mise à jour du système terminée")
+    progress::privileged(&[UPDATE_HELPER, "system"], on_line, t!(
+        "Mise à jour du système terminée",
+        "System update complete"
+    ))
 }
 
 /// Installe la nouvelle version d'AuxiNux OS (`auxi os upgrade`): instantane
 /// NOMME d'abord (« Avant AuxiNux OS 0.2.1, édition du … »), puis tous les
 /// paquets DEB du systeme et le paquet auxinuxos-release.
 pub fn upgrade_os(on_line: &mut dyn FnMut(&str)) -> ActionResult {
-    progress::privileged(&[UPDATE_HELPER, "os"], on_line, "AuxiNux OS est à jour")
+    progress::privileged(&[UPDATE_HELPER, "os"], on_line, t!(
+        "AuxiNux OS est à jour",
+        "AuxiNux OS is up to date"
+    ))
 }
 
 /// Version du paquet auxinux-center installee, si elle differe du binaire en
@@ -156,7 +165,7 @@ fn edition_label(build_id: &str) -> Option<String> {
     if day.len() != 8 || !day.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let mut label = format!("édition du {}-{}-{}", &day[..4], &day[4..6], &day[6..]);
+    let mut label = tf!("édition du {}-{}-{}", "edition of {}-{}-{}", &day[..4], &day[4..6], &day[6..]);
     if let Some(n) = n.filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
         label.push_str(&format!(" ({n})"));
     }

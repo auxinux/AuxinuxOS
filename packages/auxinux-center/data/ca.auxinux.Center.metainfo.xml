@@ -38,6 +38,21 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.20" date="2026-12-28">
+      <description>
+        <p>
+          Applications: cards with real icons, categories, instant search, and
+          a full page per application with screenshots, a description in French
+          and English, sizes and release notes. Applications can be opened from
+          the Center, several operations can be queued, and uninstalling asks
+          for confirmation and says what else would be removed. Updates list
+          applications with their icon, download size and news, and group system
+          packages. The whole Center is available in French and English. In an
+          AuxiNux Shell session, pages already found in the Shell Settings are
+          no longer repeated.
+        </p>
+      </description>
+    </release>
     <release version="0.2.19" date="2026-12-18">
       <description>
         <p>

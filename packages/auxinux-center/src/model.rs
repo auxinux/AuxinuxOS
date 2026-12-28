@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub const SOURCE_FLATHUB: &str = "flathub";
 pub const SOURCE_DEB: &str = "auxinux-deb";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppEntry {
     /// Identifiant de la source par defaut (app-id Flatpak ou nom de paquet).
     pub id: String,
@@ -22,7 +22,7 @@ pub struct AppEntry {
     pub version: String,
     pub sources: Vec<String>,
     pub default_source: String,
-    /// Chemin file:// de l'icone si trouvee dans le cache Flatpak, sinon "".
+    /// Fichier d'icone (PNG ou SVG), vide si l'application n'en a pas.
     pub icon: String,
     /// Nom du paquet DEB correspondant, quand il differe de `id`.
     ///
@@ -44,6 +44,26 @@ pub struct AppEntry {
     pub installed_flathub: bool,
     #[serde(default)]
     pub installed_deb: bool,
+    /// Publiee sur Flathub par ses auteurs.
+    #[serde(default)]
+    pub verified: bool,
+    /// Taille, deja mise en forme: installee, ou a telecharger pour une mise a
+    /// jour. Vide si inconnue.
+    #[serde(default)]
+    pub size: String,
+    /// Nouveautes de la version proposee (mises a jour).
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// Application visee par une action. L'identifiant et la source voyagent avec
+/// le message: un simple rang dans la liste affichee visait la mauvaise
+/// application si la liste etait rechargee entre le clic et l'action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub id: String,
+    pub source: String,
+    pub name: String,
 }
 
 impl AppEntry {
@@ -55,6 +75,10 @@ impl AppEntry {
             }
         }
         &self.id
+    }
+
+    pub fn target(&self, source: &str) -> Target {
+        Target { id: self.id_for(source).to_string(), source: source.to_string(), name: self.name.clone() }
     }
 
     pub fn has_source(&self, source: &str) -> bool {
@@ -69,18 +93,6 @@ impl AppEntry {
             self.installed_flathub
         }
     }
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct AppDetails {
-    pub name: String,
-    pub summary: String,
-    pub description: String,
-    pub version: String,
-    pub license: String,
-    pub homepage: String,
-    pub icon: String,
-    pub screenshots: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -275,8 +287,7 @@ mod tests {
             default_source: SOURCE_FLATHUB.into(),
             icon: String::new(),
             deb_name: Some("vlc".into()),
-            installed_flathub: false,
-            installed_deb: false,
+            ..Default::default()
         }
     }
 

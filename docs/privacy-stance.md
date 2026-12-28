@@ -77,6 +77,24 @@ controle STATIQUE: il ne regarde aucun trafic reseau.
   quand NTP est filtre. Fichier: `/etc/systemd/timesyncd.conf.d/50-auxinux.conf`,
   verifie par `tests/test-no-telemetry.sh`.
 
+## Centre de controle: ce qui part vers Flathub et Debian
+
+Depuis la 0.2.20 (2026-12-28):
+
+- ouvrir le centre, chercher, parcourir les rayons: AUCUNE requete. Tout se lit
+  dans le catalogue deja sur la machine (AppStream de Flathub, DEP-11 de
+  Debian);
+- le catalogue de Flathub n'est pas dans l'image. Il est telecharge quand la
+  personne le demande: bouton « Telecharger », premiere recherche lancee avec
+  Entree, premier rayon ouvert, ou recherche des mises a jour;
+- ouvrir la FICHE d'une application telecharge la capture d'ecran affichee et
+  demande ses tailles. Les serveurs contactes sont ceux du catalogue, et eux
+  seuls: `dl.flathub.org` et `appstream.debian.org` (liste fermee, https
+  obligatoire, voir `packages/auxinux-center/src/shots.rs`). Une adresse d'un
+  autre site glissee dans une fiche est ignoree. Les captures restent dans
+  `~/.cache/auxinux-center`, effacees apres un mois sans usage;
+- les icones DEB viennent du miroir `dep.auxinux.ca`, avec `apt update`.
+
 ## Points a auditer
 
 - **Audit reseau reel**: demarrer l'image en VM avec capture du trafic et

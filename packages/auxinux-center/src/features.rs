@@ -17,12 +17,11 @@
 //! Hors session AuxiNux Shell (Plasma, ou Shell absent), la section le DIT au
 //! lieu d'afficher un etat invente.
 
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::ActionResult;
-use crate::util::run;
+use crate::util::{run, spawn};
 
 /// Modules Python du Shell (meme variable que ses assistants root).
 fn shell_python() -> String {
@@ -88,16 +87,9 @@ pub fn state() -> FeaturesState {
     FeaturesState { drives: drive_state(), activation: activation_state() }
 }
 
-fn config_dir() -> PathBuf {
-    match std::env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"),
-    }
-}
-
 fn drive_state() -> DriveCompat {
     let available = crate::util::run("sh", &["-c", "command -v auxidrive"]).ok;
-    let path = config_dir().join("auxinux-shell/drivecompat.json");
+    let path = crate::util::config_dir().join("auxinux-shell/drivecompat.json");
     let mut st = parse_drivecompat(&std::fs::read_to_string(path).unwrap_or_default());
     st.available = available;
     st
@@ -143,12 +135,20 @@ pub fn set_drives(enabled: bool) -> ActionResult {
     let out = run("auxidrive", &[action]);
     if out.ok {
         ActionResult::ok(if enabled {
-            "Lecteurs virtuels activés : C:\\ et les autres lettres sont dans AuxiFiles, et dans tout nouveau terminal."
+            t!(
+                "Lecteurs virtuels activés : C:\\ et les autres lettres sont dans AuxiFiles, et \
+                 dans tout nouveau terminal.",
+                "Virtual drives on: C:\\ and the other letters are in AuxiFiles, and in every \
+                 new terminal."
+            )
         } else {
-            "Lecteurs virtuels désactivés. Rien n'a été déplacé ni supprimé."
+            t!(
+                "Lecteurs virtuels désactivés. Rien n'a été déplacé ni supprimé.",
+                "Virtual drives off. Nothing was moved or deleted."
+            )
         })
     } else {
-        failure(&out, "auxidrive a refusé le changement")
+        failure(&out, t!("auxidrive a refusé le changement", "auxidrive refused the change"))
     }
 }
 
@@ -156,17 +156,23 @@ pub fn set_drives(enabled: bool) -> ActionResult {
 pub fn set_display(mode: &str) -> ActionResult {
     // Valide AVANT d'appeler: aucune valeur de l'interface n'est passee telle quelle.
     if mode != "linux" && mode != "windows" {
-        return ActionResult::err(format!("affichage inconnu : {mode}"));
+        return ActionResult::err(tf!("affichage inconnu : {mode}", "unknown display: {mode}"));
     }
     let out = run("auxidrive", &["display", mode]);
     if out.ok {
         ActionResult::ok(if mode == "windows" {
-            "AuxiFiles affiche les chemins à la Windows (C:\\Users\\…)."
+            t!(
+                "AuxiFiles affiche les chemins à la Windows (C:\\Users\\…).",
+                "AuxiFiles shows Windows-style paths (C:\\Users\\…)."
+            )
         } else {
-            "AuxiFiles affiche les chemins Linux (/home/…)."
+            t!(
+                "AuxiFiles affiche les chemins Linux (/home/…).",
+                "AuxiFiles shows Linux paths (/home/…)."
+            )
         })
     } else {
-        failure(&out, "auxidrive a refusé le changement")
+        failure(&out, t!("auxidrive a refusé le changement", "auxidrive refused the change"))
     }
 }
 
@@ -181,23 +187,36 @@ fn failure(out: &crate::util::Output, fallback: &str) -> ActionResult {
 pub fn describe(id: &str) -> (String, &'static str, Option<&'static str>) {
     match id {
         "ldap" => (
-            "Annuaire d'entreprise".into(),
-            "Rejoindre un domaine Active Directory ou un serveur OpenLDAP.",
+            t!("Annuaire d'entreprise", "Company directory").into(),
+            t!(
+                "Rejoindre un domaine Active Directory ou un serveur OpenLDAP.",
+                "Join an Active Directory domain or an OpenLDAP server."
+            ),
             Some("comptes/annuaire"),
         ),
         "themes" => (
-            "Styles et dispositions".into(),
-            "Dispositions XP et Liquid, jeux de couleurs supplémentaires.",
+            t!("Styles et dispositions", "Styles and layouts").into(),
+            t!(
+                "Dispositions XP et Liquid, jeux de couleurs supplémentaires.",
+                "XP and Liquid layouts, more colour schemes."
+            ),
             Some("personnalisation/style"),
         ),
         "games" => (
-            "Jeux maison".into(),
-            "Démineur, Solitaire et Échecs contre l'ordinateur.",
+            t!("Jeux maison", "AuxiNux games").into(),
+            t!(
+                "Démineur, Solitaire et Échecs contre l'ordinateur.",
+                "Minesweeper, Solitaire and Chess against the computer."
+            ),
             None,
         ),
         "shield" => (
             "AuxiNuxOS Shield".into(),
-            "Protection antivirus en temps réel : fichiers infectés bloqués, dossiers surveillés.",
+            t!(
+                "Protection antivirus en temps réel : fichiers infectés bloqués, dossiers \
+                 surveillés.",
+                "Real-time antivirus protection: infected files blocked, folders watched."
+            ),
             Some("securite/antivirus"),
         ),
         other => (other.to_string(), "", None),
@@ -211,7 +230,7 @@ pub const SETTINGS_PAGES: [&str; 4] =
 /// Ouvre une page des Parametres d'AuxiNux Shell (`auxinux-settings PAGE`).
 pub fn open_settings(page: &str) -> ActionResult {
     if !SETTINGS_PAGES.contains(&page) {
-        return ActionResult::err(format!("page inconnue : {page}"));
+        return ActionResult::err(tf!("page inconnue : {page}", "unknown page: {page}"));
     }
     spawn("auxinux-settings", &[page])
 }
@@ -242,27 +261,6 @@ fn in_path(cmd: &str) -> bool {
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
     })
-}
-
-fn spawn(cmd: &str, args: &[&str]) -> ActionResult {
-    use std::process::{Command, Stdio};
-    match Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            // Attendu dans son coin: sans cela, chaque application lancee
-            // restait en processus « defunct » jusqu'a la fermeture du centre.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            ActionResult::ok("")
-        }
-        Err(e) => ActionResult::err(format!("{cmd} : {e}")),
-    }
 }
 
 #[cfg(test)]
@@ -335,7 +333,7 @@ mod tests {
     fn query_runs_against_the_shell_module() {
         // Le vrai module du Shell, s'il est la (image, ou AUXINUX_SHELL_PYTHON
         // vers le src/ d'un checkout du Shell): la reponse doit se lire.
-        let python = PathBuf::from(shell_python());
+        let python = std::path::PathBuf::from(shell_python());
         if !python.join("auxinux_shell/services/activation.py").exists() {
             return;
         }

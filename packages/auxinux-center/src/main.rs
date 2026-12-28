@@ -7,19 +7,25 @@
 //! --no-default-features` valide toute la logique sur une machine depourvue de
 //! Wayland, libxkbcommon et pile graphique.
 
+#[macro_use]
+mod lang;
+
 mod apparence;
 mod apps;
 mod assistant;
+mod catalog;
 mod cli;
 mod features;
 mod health;
 mod kernel;
 mod model;
 mod permissions;
+mod popular;
 mod progress;
 mod profile;
 mod recovery;
 mod session;
+mod shots;
 mod sources;
 mod system;
 mod updates;
@@ -31,6 +37,7 @@ mod task;
 mod ui;
 
 fn main() {
+    lang::init();
     let args: Vec<String> = std::env::args().collect();
 
     // Lu par packages/build-debs.sh (le binaire empaquete est-il celui de la
@@ -61,6 +68,8 @@ fn main() {
             (Some("--rechercher"), Some(terme)) if !terme.trim().is_empty() => {
                 ui::Ouverture::Recherche(terme.trim().to_string())
             }
+            (Some("--application"), Some(id)) => ui::Ouverture::Fiche(id.clone()),
+            (Some("--page"), Some(nom)) => ui::Ouverture::page(nom).unwrap_or(ui::Ouverture::Accueil),
             _ => ui::Ouverture::Accueil,
         }
     };
@@ -76,8 +85,13 @@ fn main() {
     #[cfg(not(feature = "gui"))]
     {
         eprintln!(
-            "auxinux-center a été compilé sans interface (--no-default-features).\n\
-             Utilisez « auxinux-center --cli <commande> »."
+            "{}",
+            t!(
+                "auxinux-center a été compilé sans interface (--no-default-features).\nUtilisez \
+                 « auxinux-center --cli <commande> ».",
+                "auxinux-center was built without an interface (--no-default-features).\nUse \
+                 “auxinux-center --cli <command>”."
+            )
         );
         std::process::exit(64);
     }

@@ -1,0 +1,6 @@
+// Icones des applications DEB dans le centre de controle. Debian les publie a
+// cote de ses descriptions, mais le paquet appstream (50appstream) ne les
+// demande pas d'office: sans elles, une application DEB non installee n'avait
+// qu'une icone generique. Environ 7 Mo, retelecharges seulement quand elles
+// changent.
+Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled "true";

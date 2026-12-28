@@ -7,8 +7,26 @@
 //! genere a la volee dans un repertoire temporaire.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+
+/// ~/.config, ou XDG_CONFIG_HOME.
+pub fn config_dir() -> PathBuf {
+    xdg_home("XDG_CONFIG_HOME", ".config")
+}
+
+/// ~/.cache/auxinux-center: tout ce qui s'y trouve peut etre efface sans perte.
+pub fn cache_dir() -> PathBuf {
+    xdg_home("XDG_CACHE_HOME", ".cache").join("auxinux-center")
+}
+
+fn xdg_home(var: &str, default: &str) -> PathBuf {
+    match std::env::var_os(var) {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(default),
+    }
+}
 
 pub struct Output {
     pub ok: bool,
@@ -37,13 +55,13 @@ pub fn run(cmd: &str, args: &[&str]) -> Output {
     }
 }
 
-/// `run`, messages en anglais (LC_ALL=C, sans LANGUAGE): pour les sorties
+/// `run`, messages en anglais (LC_ALL=C.UTF-8, sans LANGUAGE): pour les sorties
 /// dont on LIT les libelles. `apt-cache policy` ecrit « Installé : » et
 /// « Candidat : » en session francaise: le centre n'y trouvait ni
 /// « Installed: » ni « Candidate: », et ne voyait jamais de mise a jour
 /// (audit du 2026-12-18).
 pub fn run_c(cmd: &str, args: &[&str]) -> Output {
-    match Command::new(cmd).args(args).env("LC_ALL", "C").env_remove("LANGUAGE").output() {
+    match Command::new(cmd).args(args).env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").output() {
         Ok(o) => Output {
             ok: o.status.success(),
             code: o.status.code(),
@@ -52,6 +70,35 @@ pub fn run_c(cmd: &str, args: &[&str]) -> Output {
         },
         Err(e) => Output { ok: false, code: None, stdout: String::new(), stderr: format!("{cmd}: {e}") },
     }
+}
+
+/// Lance un programme et le laisse vivre sa vie: ni attendu, ni lie a la
+/// fenetre du centre.
+pub fn spawn(cmd: &str, args: &[&str]) -> crate::model::ActionResult {
+    match Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            // Attendu dans son coin: sans cela, chaque application lancee
+            // restait en processus « defunct » jusqu'a la fermeture du centre.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            crate::model::ActionResult::ok("")
+        }
+        Err(e) => crate::model::ActionResult::err(format!("{cmd} : {e}")),
+    }
+}
+
+/// Le programme est-il dans le PATH?
+#[allow(dead_code)]
+pub fn in_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 
 /// pkexec lui-meme, par son chemin: un faux `pkexec` depose dans ~/.local/bin
@@ -80,10 +127,13 @@ pub fn root_program(name: &str) -> Option<&str> {
 /// Les arguments de pkexec, programme en chemin absolu.
 pub fn pkexec_args<'a>(args: &[&'a str]) -> Result<Vec<&'a str>, String> {
     let Some(first) = args.first() else {
-        return Err("pkexec: aucun programme".into());
+        return Err(t!("pkexec: aucun programme", "pkexec: no program").into());
     };
     let Some(program) = root_program(first) else {
-        return Err(format!("pkexec: programme sans chemin absolu refusé: {first}"));
+        return Err(tf!(
+            "pkexec: programme sans chemin absolu refusé: {first}",
+            "pkexec: program without an absolute path refused: {first}"
+        ));
     };
     let mut full = vec![program];
     full.extend_from_slice(&args[1..]);

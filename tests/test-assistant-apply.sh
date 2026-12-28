@@ -45,7 +45,7 @@ reset() { : >"${CALLS}"; }
 
 echo "== 1. Selection complete, avec Brave (Flatpak depuis le 2026-10-29) =="
 reset
-out="$(bash "${HELPER}" --profil gaming --flatpak com.brave.Browser --flatpak org.mozilla.Thunderbird --flatpak com.usebottles.bottles 2>&1)"
+out="$(bash "${HELPER}" --profil gaming --flatpak com.brave.Browser --flatpak org.mozilla.thunderbird --flatpak com.usebottles.bottles 2>&1)"
 check "code de sortie" "$?" "0"
 check "quatre etapes annoncees" "$(grep -c '^auxinux-etape:' <<<"${out}")" "4"
 check "premiere etape" "$(grep -m1 '^auxinux-etape:' <<<"${out}")" "auxinux-etape:1:4:Profil d'usage: gaming"

@@ -13,8 +13,14 @@ use crate::ui::{widgets, App, Loading, Message};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     match &app.kernel {
-        Loading::Idle | Loading::Busy => widgets::loading("Lecture des noyaux…", ""),
-        Loading::Ready(Err(reason)) => widgets::empty("Lecture des noyaux impossible", reason),
+        Loading::Idle | Loading::Busy => widgets::loading(t!(
+            "Lecture des noyaux…",
+            "Reading kernels…"
+        ), ""),
+        Loading::Ready(Err(reason)) => widgets::empty(t!(
+            "Lecture des noyaux impossible",
+            "The kernels could not be read"
+        ), reason),
         Loading::Ready(Ok(state)) => {
             let mut col = widget::Column::new().spacing(12).push(active_card(app, state));
             for dev in [false, true] {
@@ -23,14 +29,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 }
             }
 
-            col = col.push(widget::text::heading("Noyaux installés"));
+            col = col.push(widget::text::heading(t!("Noyaux installés", "Installed kernels")));
             for kernel in state.installed() {
                 col = col.push(installed_card(app, state, kernel));
             }
 
             let stables = state.available(false);
             if !stables.is_empty() {
-                col = col.push(widget::text::heading("Autres noyaux stables disponibles"));
+                col = col.push(widget::text::heading(t!(
+                    "Autres noyaux stables disponibles",
+                    "Other stable kernels available"
+                )));
                 for kernel in stables {
                     col = col.push(available_card(app, kernel));
                 }
@@ -44,7 +53,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 fn channel(kernel: &Kernel) -> &'static str {
     if kernel.dev {
-        "En essai"
+        t!("En essai", "Test")
     } else {
         "Stable"
     }
@@ -71,25 +80,33 @@ fn card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 fn active_card<'a>(app: &'a App, state: &'a KernelState) -> Element<'a, Message> {
     let mut col = widget::Column::new()
         .spacing(4)
-        .push(widget::text::heading(format!("Noyau actif: {}", state.running)));
+        .push(widget::text::heading(tf!("Noyau actif: {}", "Running kernel: {}", state.running)));
 
     if !state.default.is_empty() && state.default != state.running {
-        col = col.push(widget::text::body(format!(
+        col = col.push(widget::text::body(tf!(
             "Au prochain démarrage: {}. Redémarrez l'ordinateur pour l'utiliser.",
+            "At the next start: {}. Restart the computer to use it.",
             state.default
         )));
     }
     col = col.push(widget::text::caption(if state.pinned {
-        "Le noyau de démarrage a été choisi à la main: les nouveaux noyaux \
-         s'installent, mais ne sont pas utilisés tant que vous ne revenez pas \
-         au plus récent."
+        t!(
+            "Le noyau de démarrage a été choisi à la main: les nouveaux noyaux s'installent, \
+             mais ne sont pas utilisés tant que vous ne revenez pas au plus récent.",
+            "The boot kernel was chosen by hand: new kernels are installed, but not used until \
+             you go back to the latest one."
+        )
     } else {
-        "L'ordinateur démarre toujours sur le noyau le plus récent. Les autres \
-         restent proposés dans le menu de démarrage, « Options avancées »."
+        t!(
+            "L'ordinateur démarre toujours sur le noyau le plus récent. Les autres restent \
+             proposés dans le menu de démarrage, « Options avancées ».",
+            "The computer always starts on the latest kernel. The others remain available in the \
+             boot menu, “Advanced options”."
+        )
     }));
     if state.pinned {
         col = col.push(
-            widget::button::standard("Revenir au plus récent")
+            widget::button::standard(t!("Revenir au plus récent", "Go back to the latest"))
                 .on_press_maybe(action(app, Message::KernelActivate("latest".into()))),
         );
     }
@@ -105,19 +122,26 @@ fn update_card<'a>(app: &'a App, newer: &'a Kernel) -> Element<'a, Message> {
                 widget::Column::new()
                     .spacing(2)
                     .width(iced::Length::Fill)
-                    .push(widget::text::heading(format!(
-                        "Nouveau noyau disponible: {}",
+                    .push(widget::text::heading(tf!(
+                        "Nouveau noyau disponible: {}", "New kernel available: {}",
                         newer.version
                     )))
                     .push(widget::text::caption(if newer.dev {
-                        "Canal en essai. L'ancien noyau reste installé."
+                        t!(
+                            "Canal en essai. L'ancien noyau reste installé.",
+                            "Test channel. The old kernel stays installed."
+                        )
                     } else {
-                        "Canal stable. L'ancien noyau reste installé: c'est votre \
-                         recours si le nouveau pose problème."
+                        t!(
+                            "Canal stable. L'ancien noyau reste installé: c'est votre recours si \
+                             le nouveau pose problème.",
+                            "Stable channel. The old kernel stays installed: it is your way out \
+                             if the new one causes problems."
+                        )
                     })),
             )
             .push(
-                widget::button::suggested("Mettre à jour")
+                widget::button::suggested(t!("Mettre à jour", "Update"))
                     .on_press_maybe(action(app, Message::KernelUpdate)),
             ),
     )
@@ -126,10 +150,10 @@ fn update_card<'a>(app: &'a App, newer: &'a Kernel) -> Element<'a, Message> {
 fn installed_card<'a>(app: &'a App, state: &'a KernelState, kernel: &'a Kernel) -> Element<'a, Message> {
     let mut details = vec![channel(kernel)];
     if kernel.running {
-        details.push("en cours d'utilisation");
+        details.push(t!("en cours d'utilisation", "in use"));
     }
     if kernel.default {
-        details.push("démarrage par défaut");
+        details.push(t!("démarrage par défaut", "default at startup"));
     }
 
     let info = widget::Column::new()
@@ -145,18 +169,22 @@ fn installed_card<'a>(app: &'a App, state: &'a KernelState, kernel: &'a Kernel) 
                 .spacing(8)
                 .push(info)
                 .push(widget::text::caption(
-                    "Désinstaller ce noyau? Il disparaîtra aussi du menu de démarrage. \
-                     Vos fichiers ne sont pas touchés.",
+                    t!(
+                        "Désinstaller ce noyau? Il disparaîtra aussi du menu de démarrage. Vos \
+                         fichiers ne sont pas touchés.",
+                        "Uninstall this kernel? It will also disappear from the boot menu. Your \
+                         files are not touched."
+                    ),
                 ))
                 .push(
                     widget::Row::new()
                         .spacing(8)
                         .push(
-                            widget::button::destructive("Désinstaller")
+                            widget::button::destructive(t!("Désinstaller", "Uninstall"))
                                 .on_press_maybe(action(app, Message::KernelRemove(kernel.version.clone()))),
                         )
                         .push(
-                            widget::button::standard("Annuler")
+                            widget::button::standard(t!("Annuler", "Cancel"))
                                 .on_press(Message::KernelConfirmRemove(None)),
                         ),
                 ),
@@ -166,13 +194,13 @@ fn installed_card<'a>(app: &'a App, state: &'a KernelState, kernel: &'a Kernel) 
     let mut actions = widget::Row::new().spacing(8).align_y(iced::Alignment::Center);
     if !kernel.default {
         actions = actions.push(
-            widget::button::standard("Activer")
+            widget::button::standard(t!("Activer", "Activate"))
                 .on_press_maybe(action(app, Message::KernelActivate(kernel.version.clone()))),
         );
     }
     if state.removable(kernel) {
         actions = actions.push(
-            widget::button::standard("Désinstaller")
+            widget::button::standard(t!("Désinstaller", "Uninstall"))
                 .on_press_maybe(action(app, Message::KernelConfirmRemove(Some(kernel.version.clone())))),
         );
     }
@@ -199,7 +227,7 @@ fn available_card<'a>(app: &'a App, kernel: &'a Kernel) -> Element<'a, Message> 
                     .push(widget::text::caption(channel(kernel))),
             )
             .push(
-                widget::button::standard("Installer")
+                widget::button::standard(t!("Installer", "Install"))
                     .on_press_maybe(action(app, Message::KernelInstall(kernel.version.clone()))),
             ),
     )
@@ -215,11 +243,16 @@ fn dev_card<'a>(app: &'a App, state: &'a KernelState) -> Element<'a, Message> {
 
     let mut col = widget::Column::new()
         .spacing(8)
-        .push(widget::text::heading("Noyaux en essai (kernel-dev)"))
+        .push(widget::text::heading(t!("Noyaux en essai (kernel-dev)", "Test kernels (kernel-dev)")))
         .push(widget::text::caption(
-            "Des noyaux plus récents, avant leur sortie en version stable. À réserver \
-             à ceux qui veulent les essayer: en cas de problème, choisissez l'ancien \
-             noyau dans le menu de démarrage, « Options avancées ».",
+            t!(
+                "Des noyaux plus récents, avant leur sortie en version stable. À réserver à ceux \
+                 qui veulent les essayer: en cas de problème, choisissez l'ancien noyau dans le \
+                 menu de démarrage, « Options avancées ».",
+                "Newer kernels, before their stable release. For those who want to try them: if \
+                 something goes wrong, choose the old kernel in the boot menu, “Advanced \
+                 options”."
+            ),
         ))
         .push(
             widget::Row::new()
@@ -227,9 +260,9 @@ fn dev_card<'a>(app: &'a App, state: &'a KernelState) -> Element<'a, Message> {
                 .align_y(iced::Alignment::Center)
                 .push(
                     widget::text::body(if state.dev_source {
-                        "Noyaux en essai: activés"
+                        t!("Noyaux en essai: activés", "Test kernels: on")
                     } else {
-                        "Noyaux en essai: désactivés"
+                        t!("Noyaux en essai: désactivés", "Test kernels: off")
                     })
                     .width(iced::Length::Fill),
                 )
@@ -240,7 +273,10 @@ fn dev_card<'a>(app: &'a App, state: &'a KernelState) -> Element<'a, Message> {
         let available = state.available(true);
         if available.is_empty() {
             col = col.push(widget::text::caption(
-                "Aucun noyau en essai à installer pour l'instant.",
+                t!(
+                    "Aucun noyau en essai à installer pour l'instant.",
+                    "No test kernel to install for now."
+                ),
             ));
         }
         for kernel in available {

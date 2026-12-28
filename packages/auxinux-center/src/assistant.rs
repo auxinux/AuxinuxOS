@@ -26,6 +26,7 @@
 //! d'installation et la regle du premier demarrage sont testes par
 //! `cargo test --no-default-features`.
 
+use crate::lang::{text, Text};
 use crate::model::ActionResult;
 
 /// Programme privilegie qui applique la selection (voir
@@ -45,11 +46,11 @@ pub enum Source {
 pub struct App {
     pub id: &'static str,
     pub name: &'static str,
-    pub summary: &'static str,
+    pub summary: Text,
     pub source: Source,
 }
 
-const fn flatpak(id: &'static str, name: &'static str, summary: &'static str) -> App {
+const fn flatpak(id: &'static str, name: &'static str, summary: Text) -> App {
     App { id, name, summary, source: Source::Flatpak }
 }
 
@@ -58,7 +59,10 @@ const fn flatpak(id: &'static str, name: &'static str, summary: &'static str) ->
 pub const LIBREOFFICE: App = flatpak(
     "org.libreoffice.LibreOffice",
     "LibreOffice",
-    "Suite bureautique: textes, tableurs, présentations",
+    text(
+        "Suite bureautique: textes, tableurs, présentations",
+        "Office suite: documents, spreadsheets, presentations"
+    ),
 );
 
 /// Installees pour TOUT LE MONDE, quels que soient les choix: LibreOffice
@@ -71,7 +75,10 @@ pub const TOUJOURS: [App; 2] = [
     flatpak(
         "com.usebottles.bottles",
         "Bottles",
-        "Applications Windows, chacune dans son espace isolé (Proton, DXVK)",
+        text(
+            "Applications Windows, chacune dans son espace isolé (Proton, DXVK)",
+            "Windows applications, each in its own isolated space (Proton, DXVK)"
+        ),
     ),
 ];
 
@@ -105,41 +112,74 @@ pub const NAVIGATEURS: [App; 6] = [
     App {
         id: "brave-origin",
         name: "Brave Origin",
-        summary: "Brave épuré, sans portefeuille ni récompenses; télémétrie coupée par AuxiNux",
+        summary: text(
+            "Brave épuré, sans portefeuille ni récompenses; télémétrie coupée par AuxiNux",
+            "Slimmed-down Brave, no wallet or rewards; telemetry turned off by AuxiNux"
+        ),
         source: Source::BraveOrigin,
     },
-    flatpak("org.mozilla.firefox", "Firefox", "Navigateur libre de la fondation Mozilla"),
+    flatpak("org.mozilla.firefox", "Firefox", text(
+        "Navigateur libre de la fondation Mozilla",
+        "Free browser from the Mozilla foundation"
+    )),
     flatpak(
         "com.brave.Browser",
         "Brave",
-        "Bloqueur de publicités intégré; télémétrie coupée par AuxiNux",
+        text(
+            "Bloqueur de publicités intégré; télémétrie coupée par AuxiNux",
+            "Built-in ad blocker; telemetry turned off by AuxiNux"
+        ),
     ),
     flatpak(
         "io.gitlab.librewolf-community",
         "LibreWolf",
-        "Firefox durci pour la vie privée",
+        text("Firefox durci pour la vie privée", "Firefox hardened for privacy"),
     ),
-    flatpak("org.chromium.Chromium", "Chromium", "Version libre du moteur de Chrome"),
-    flatpak("com.vivaldi.Vivaldi", "Vivaldi", "Navigateur très personnalisable"),
+    flatpak("org.chromium.Chromium", "Chromium", text(
+        "Version libre du moteur de Chrome",
+        "Free version of the Chrome engine"
+    )),
+    flatpak("com.vivaldi.Vivaldi", "Vivaldi", text(
+        "Navigateur très personnalisable",
+        "Highly customisable browser"
+    )),
 ];
 
 /// VLC en tete: c'est le lecteur que le projet recommande.
 pub const LECTEURS: [App; 3] = [
-    flatpak("org.videolan.VLC", "VLC", "Lit à peu près tout (recommandé)"),
-    flatpak("org.kde.haruna", "Haruna", "Lecteur vidéo de KDE"),
-    flatpak("io.mpv.Mpv", "mpv", "Lecteur minimaliste"),
+    flatpak("org.videolan.VLC", "VLC", text(
+        "Lit à peu près tout (recommandé)",
+        "Plays almost anything (recommended)"
+    )),
+    flatpak("org.kde.haruna", "Haruna", text("Lecteur vidéo de KDE", "KDE video player")),
+    flatpak("io.mpv.Mpv", "mpv", text("Lecteur minimaliste", "Minimalist player")),
 ];
 
 pub const VIE_PRIVEE: [App; 5] = [
-    flatpak("org.keepassxc.KeePassXC", "KeePassXC", "Coffre-fort de mots de passe, hors ligne"),
-    flatpak("org.kde.kleopatra", "Kleopatra", "Chiffrement et signature (OpenPGP)"),
-    flatpak("org.onionshare.OnionShare", "OnionShare", "Partage de fichiers anonyme par Tor"),
+    flatpak("org.keepassxc.KeePassXC", "KeePassXC", text(
+        "Coffre-fort de mots de passe, hors ligne",
+        "Password vault, offline"
+    )),
+    flatpak("org.kde.kleopatra", "Kleopatra", text(
+        "Chiffrement et signature (OpenPGP)",
+        "Encryption and signatures (OpenPGP)"
+    )),
+    flatpak("org.onionshare.OnionShare", "OnionShare", text(
+        "Partage de fichiers anonyme par Tor",
+        "Anonymous file sharing over Tor"
+    )),
     flatpak(
-        "fr.romainvigier.MetadataCleaner",
+        "io.gitlab.metadatacleaner.metadatacleaner",
         "Metadata Cleaner",
-        "Retire les métadonnées des photos et documents",
+        text(
+            "Retire les métadonnées des photos et documents",
+            "Removes metadata from photos and documents"
+        ),
     ),
-    flatpak("org.bleachbit.BleachBit", "BleachBit", "Efface les traces et fichiers temporaires"),
+    flatpak("org.bleachbit.BleachBit", "BleachBit", text(
+        "Efface les traces et fichiers temporaires",
+        "Erases traces and temporary files"
+    )),
 ];
 
 /// Profil d'usage (les trois profils d'auxinux-profile).
@@ -180,9 +220,9 @@ impl Profil {
 
     pub fn label(self) -> &'static str {
         match self {
-            Profil::Bureautique => "Bureautique",
-            Profil::Multimedia => "Multimédia",
-            Profil::Jeu => "Jeu",
+            Profil::Bureautique => t!("Bureautique", "Office"),
+            Profil::Multimedia => t!("Multimédia", "Multimedia"),
+            Profil::Jeu => t!("Jeu", "Gaming"),
         }
     }
 
@@ -197,23 +237,56 @@ impl Profil {
         // Thunderbird revient en 0.7.0: AuxiMail n'est plus dans l'image.
         // Coche, comme ce que l'image fournissait pour cet usage.
         const BUREAUTIQUE: [(App, bool); 3] = [
-            (flatpak("org.mozilla.Thunderbird", "Thunderbird", "Courrier, agenda et contacts"), true),
-            (flatpak("org.gnome.SimpleScan", "Numériseur", "Numériser des documents"), true),
-            (flatpak("com.github.xournalpp.xournalpp", "Xournal++", "Annoter des PDF, prendre des notes"), false),
+            (flatpak("org.mozilla.thunderbird", "Thunderbird", text(
+                "Courrier, agenda et contacts",
+                "Mail, calendar and contacts"
+            )), true),
+            (flatpak("org.gnome.SimpleScan", "Simple Scan", text(
+                "Numériser des documents",
+                "Scan documents"
+            )), true),
+            (flatpak("com.github.xournalpp.xournalpp", "Xournal++", text(
+                "Annoter des PDF, prendre des notes",
+                "Annotate PDFs, take notes"
+            )), false),
         ];
         const MULTIMEDIA: [(App, bool); 6] = [
-            (flatpak("org.kde.elisa", "Elisa", "Lecteur de musique de KDE"), true),
-            (flatpak("org.kde.kdenlive", "Kdenlive", "Montage vidéo"), true),
-            (flatpak("org.audacityteam.Audacity", "Audacity", "Édition audio"), true),
-            (flatpak("org.gimp.GIMP", "GIMP", "Retouche d'images"), true),
-            (flatpak("org.kde.krita", "Krita", "Peinture et illustration"), false),
-            (flatpak("com.obsproject.Studio", "OBS Studio", "Enregistrement et diffusion d'écran"), false),
+            (flatpak("org.kde.elisa", "Elisa", text(
+                "Lecteur de musique de KDE",
+                "KDE music player"
+            )), true),
+            (flatpak("org.kde.kdenlive", "Kdenlive", text("Montage vidéo", "Video editing")), true),
+            (flatpak("org.audacityteam.Audacity", "Audacity", text(
+                "Édition audio",
+                "Audio editing"
+            )), true),
+            (flatpak("org.gimp.GIMP", "GIMP", text("Retouche d'images", "Image editing")), true),
+            (flatpak("org.kde.krita", "Krita", text(
+                "Peinture et illustration",
+                "Painting and illustration"
+            )), false),
+            (flatpak("com.obsproject.Studio", "OBS Studio", text(
+                "Enregistrement et diffusion d'écran",
+                "Screen recording and streaming"
+            )), false),
         ];
         const JEU: [(App, bool); 4] = [
-            (flatpak("com.valvesoftware.Steam", "Steam", "Jeux Steam, avec Proton pour les jeux Windows"), false),
-            (flatpak("com.heroicgameslauncher.hgl", "Heroic", "Jeux Epic, GOG et Amazon"), true),
-            (flatpak("net.lutris.Lutris", "Lutris", "Lanceur pour tous les autres jeux"), false),
-            (flatpak("net.davidotek.pupgui2", "ProtonUp-Qt", "Versions supplémentaires de Proton"), false),
+            (flatpak("com.valvesoftware.Steam", "Steam", text(
+                "Jeux Steam, avec Proton pour les jeux Windows",
+                "Steam games, with Proton for Windows games"
+            )), false),
+            (flatpak("com.heroicgameslauncher.hgl", "Heroic", text(
+                "Jeux Epic, GOG et Amazon",
+                "Epic, GOG and Amazon games"
+            )), true),
+            (flatpak("net.lutris.Lutris", "Lutris", text(
+                "Lanceur pour tous les autres jeux",
+                "Launcher for all other games"
+            )), false),
+            (flatpak("net.davidotek.pupgui2", "ProtonUp-Qt", text(
+                "Versions supplémentaires de Proton",
+                "Extra versions of Proton"
+            )), false),
         ];
         match self {
             Profil::Bureautique => &BUREAUTIQUE,
@@ -354,7 +427,10 @@ pub fn apply(selection: &Selection, on_line: &mut dyn FnMut(&str)) -> ActionResu
     let args = selection.helper_args();
     let mut full: Vec<&str> = vec![APPLY_HELPER];
     full.extend(args.iter().map(String::as_str));
-    let result = crate::progress::privileged(&full, on_line, "Vos applications sont installées");
+    let result = crate::progress::privileged(&full, on_line, t!(
+        "Vos applications sont installées",
+        "Your applications are installed"
+    ));
     // Le navigateur choisi devient celui du bureau (liens ouverts depuis les
     // applications, lanceur « navigateur » de la barre des taches). L'image
     // n'en declare plus aucun. Seulement s'il est REELLEMENT installe: une
@@ -364,9 +440,13 @@ pub fn apply(selection: &Selection, on_line: &mut dyn FnMut(&str)) -> ActionResu
         if path.exists() {
             let out = crate::util::run("xdg-settings", &["set", "default-web-browser", &desktop]);
             on_line(&if out.ok {
-                format!("Navigateur par défaut: {}", browser.name)
+                tf!("Navigateur par défaut: {}", "Default browser: {}", browser.name)
             } else {
-                format!("Impossible de déclarer {} comme navigateur par défaut: {}", browser.name, out.stderr.trim())
+                tf!(
+                    "Impossible de déclarer {} comme navigateur par défaut: {}",
+                    "Could not set {} as the default browser: {}",
+                    browser.name, out.stderr.trim()
+                )
             });
         }
     }
@@ -404,7 +484,10 @@ pub fn bilan(selection: &Selection, result: &ActionResult, installed: impl Fn(&A
         && result
             .message
             .lines()
-            .any(|l| l.trim_start().starts_with("Échec pour:") && l.contains("profil "));
+            .any(|l| l.trim_start().starts_with(t!(
+                "Échec pour:",
+                "Failed for:"
+            )) && l.contains("profil "));
     Bilan {
         ok: result.ok,
         installees: installees.iter().map(|a| a.name).collect(),
@@ -431,7 +514,10 @@ pub fn done_marker() -> Option<std::path::PathBuf> {
 /// quand la personne choisit « Passer »: dans les deux cas elle ne doit plus le
 /// voir s'ouvrir a chaque session. Il reste dans le centre de controle.
 pub fn mark_done() -> std::io::Result<()> {
-    let path = done_marker().ok_or_else(|| std::io::Error::other("HOME inconnu"))?;
+    let path = done_marker().ok_or_else(|| std::io::Error::other(t!(
+        "HOME inconnu",
+        "HOME is unknown"
+    )))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -471,7 +557,7 @@ mod tests {
         for expected in [
             "brave-origin",
             "org.libreoffice.LibreOffice",
-            "org.mozilla.Thunderbird",
+            "org.mozilla.thunderbird",
             "org.videolan.VLC",
             "org.keepassxc.KeePassXC",
             "com.usebottles.bottles",
@@ -550,7 +636,7 @@ mod tests {
         sel.suggestions[0] = true;
         assert!(sel.helper_args().contains(&"com.valvesoftware.Steam".to_string()));
         // Thunderbird est une suggestion du profil Bureautique seulement.
-        assert!(!args.contains(&"org.mozilla.Thunderbird".to_string()));
+        assert!(!args.contains(&"org.mozilla.thunderbird".to_string()));
     }
 
     #[test]

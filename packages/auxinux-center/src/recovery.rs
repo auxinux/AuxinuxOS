@@ -46,14 +46,20 @@ fn snapshot_boot_now() -> Option<u32> {
 /// Vrai si la racine est un BTRFS avec une configuration snapper "root".
 fn configured() -> Result<(), String> {
     if !std::path::Path::new("/etc/snapper/configs/root").exists() {
-        return Err("snapper n'est pas configuré sur ce système".into());
+        return Err(t!(
+            "snapper n'est pas configuré sur ce système",
+            "snapper is not configured on this system"
+        ).into());
     }
     let racine = if snapshot_boot_now().is_some() { SNAPSHOT_OVERLAY_LOWER } else { "/" };
     let fs = run("findmnt", &["-no", "FSTYPE", racine]);
     if fs.stdout.trim() != "btrfs" {
-        return Err(format!(
-            "la racine est en {} et non en BTRFS",
-            if fs.stdout.trim().is_empty() { "système inconnu" } else { fs.stdout.trim() }
+        return Err(tf!(
+            "la racine est en {} et non en BTRFS", "the root is on {} and not on BTRFS",
+            if fs.stdout.trim().is_empty() { t!(
+                "système inconnu",
+                "unknown system"
+            ) } else { fs.stdout.trim() }
         ));
     }
     Ok(())
@@ -84,7 +90,7 @@ pub fn espace_lisible((libre, total): (u64, u64)) -> String {
         let s = if g >= 100.0 { format!("{g:.0}") } else { format!("{g:.1}") };
         format!("{} Go", s.replace('.', ","))
     }
-    format!("{} libres sur {}", go(libre), go(total))
+    tf!("{} libres sur {}", "{} free of {}", go(libre), go(total))
 }
 
 pub fn state() -> RecoveryState {
@@ -99,7 +105,10 @@ pub fn state() -> RecoveryState {
     if !out.ok {
         return RecoveryState {
             available: false,
-            reason: "lecture des instantanés impossible (droits insuffisants ?)".into(),
+            reason: t!(
+                "lecture des instantanés impossible (droits insuffisants ?)",
+                "the snapshots could not be read (insufficient rights?)"
+            ).into(),
             snapshots: Vec::new(),
             demarre_sur: snapshot_boot_now(),
             espace: espace_now(),
@@ -281,9 +290,16 @@ fn origine(s: &Snapshot) -> Origine {
 
 fn titre(s: &Snapshot, origine: Origine) -> String {
     match origine {
-        Origine::Installation => "État d'origine (installation du système)".into(),
-        Origine::Quotidien => "Sauvegarde automatique du jour".into(),
-        Origine::Manuel if s.description.is_empty() => format!("Point de restauration {}", s.number),
+        Origine::Installation => t!(
+            "État d'origine (installation du système)",
+            "Original state (system installation)"
+        ).into(),
+        Origine::Quotidien => t!("Sauvegarde automatique du jour", "Automatic daily backup").into(),
+        Origine::Manuel if s.description.is_empty() => tf!(
+            "Point de restauration {}",
+            "Restore point {}",
+            s.number
+        ),
         Origine::Manuel => s.description.clone(),
         Origine::AvantModification if s.description.starts_with("Avant AuxiNux OS") => {
             s.description.clone()
@@ -304,7 +320,7 @@ fn avant(commande: &str) -> String {
         )
     });
     let Some(i) = verbe else {
-        return "Avant une modification des logiciels".into();
+        return t!("Avant une modification des logiciels", "Before a software change").into();
     };
     let paquets: Vec<&str> = mots[i + 1..]
         .iter()
@@ -316,14 +332,23 @@ fn avant(commande: &str) -> String {
         String::new()
     } else {
         let plus = mots[i + 1..].iter().filter(|m| !m.starts_with('-')).count() > paquets.len();
-        format!(" de {}{}", paquets.join(", "), if plus { "…" } else { "" })
+        tf!(" de {}{}", " {}{}", paquets.join(", "), if plus { "…" } else { "" })
     };
     match mots[i] {
-        "upgrade" | "dist-upgrade" | "full-upgrade" => "Avant la mise à jour du système".into(),
-        "remove" | "purge" | "autoremove" if liste.is_empty() => "Avant une désinstallation".into(),
-        "remove" | "purge" | "autoremove" => format!("Avant la désinstallation{liste}"),
-        _ if liste.is_empty() => "Avant une installation".into(),
-        _ => format!("Avant l'installation{liste}"),
+        "upgrade" | "dist-upgrade" | "full-upgrade" => t!(
+            "Avant la mise à jour du système",
+            "Before the system update"
+        ).into(),
+        "remove" | "purge" | "autoremove" if liste.is_empty() => t!(
+            "Avant une désinstallation",
+            "Before an uninstallation"
+        ).into(),
+        "remove" | "purge" | "autoremove" => tf!(
+            "Avant la désinstallation{liste}",
+            "Before uninstalling{liste}"
+        ),
+        _ if liste.is_empty() => t!("Avant une installation", "Before an installation").into(),
+        _ => tf!("Avant l'installation{liste}", "Before installing{liste}"),
     }
 }
 
@@ -334,6 +359,11 @@ pub fn date_lisible(date: &str) -> String {
         "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
         "septembre", "octobre", "novembre", "décembre",
     ];
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August",
+        "September", "October", "November", "December",
+    ];
+    let mois = if crate::lang::en() { MONTHS } else { MOIS };
     let mut parts = date.split_whitespace();
     let (Some(jour), Some(heure)) = (parts.next(), parts.next()) else {
         return date.to_string();
@@ -345,8 +375,12 @@ pub fn date_lisible(date: &str) -> String {
     else {
         return date.to_string();
     };
-    match MOIS.get(m.wrapping_sub(1)) {
-        Some(mois) => format!("{j} {mois} {y} à {} h {mm}", hh.trim_start_matches('0').parse::<u32>().unwrap_or(0)),
+    match mois.get(m.wrapping_sub(1)) {
+        Some(mois) => tf!(
+            "{j} {mois} {y} à {} h {mm}",
+            "{mois} {j}, {y} at {}:{mm}",
+            hh.trim_start_matches('0').parse::<u32>().unwrap_or(0)
+        ),
         None => date.to_string(),
     }
 }
@@ -357,11 +391,14 @@ pub fn create_snapshot(description: &str) -> ActionResult {
     // elle est reaffichee par snapper: on borne la longueur et on refuse les
     // caracteres de controle qui casseraient la sortie CSV relue ci-dessus.
     if desc.is_empty() || desc.len() > 200 || desc.chars().any(|c| c.is_control() || c == ',') {
-        return ActionResult::err("description invalide (200 caractères max, sans virgule)");
+        return ActionResult::err(t!(
+            "description invalide (200 caractères max, sans virgule)",
+            "invalid description (200 characters at most, no comma)"
+        ));
     }
     let out = run_pkexec(&["auxi", "snapshot", desc]);
     if out.ok {
-        ActionResult::ok(format!("Instantané créé: {desc}"))
+        ActionResult::ok(tf!("Instantané créé: {desc}", "Snapshot created: {desc}"))
     } else {
         ActionResult::err(last_lines(&out.stderr))
     }
@@ -371,8 +408,9 @@ pub fn rollback(number: u32) -> ActionResult {
     let n = number.to_string();
     let out = run_pkexec(&["auxi", "rollback", &n, "--yes"]);
     if out.ok {
-        ActionResult::ok(format!(
-            "Restauration de l'instantané {number} prête. Redémarrez pour l'appliquer."
+        ActionResult::ok(tf!(
+            "Restauration de l'instantané {number} prête. Redémarrez pour l'appliquer.",
+            "Restore of snapshot {number} is ready. Restart to apply it."
         ))
     } else {
         ActionResult::err(last_lines(&out.stderr))
@@ -386,7 +424,10 @@ pub fn delete_snapshot(number: u32) -> ActionResult {
     let n = number.to_string();
     let out = run_pkexec(&["auxi", "snapshots", "delete", &n]);
     if out.ok {
-        ActionResult::ok(format!("Point de restauration {number} supprimé"))
+        ActionResult::ok(tf!(
+            "Point de restauration {number} supprimé",
+            "Restore point {number} deleted"
+        ))
     } else {
         ActionResult::err(last_lines(&out.stderr))
     }
@@ -397,7 +438,7 @@ fn last_lines(s: &str) -> String {
     let start = lines.len().saturating_sub(6);
     let msg = lines[start..].join("\n");
     if msg.is_empty() {
-        "Échec de l'opération".into()
+        t!("Échec de l'opération", "The operation failed").into()
     } else {
         msg
     }

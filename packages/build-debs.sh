@@ -155,6 +155,8 @@ install -D -m 0644 "${CENTER_DIR}/data/ca.auxinux.Center.metainfo.xml" \
   "${CENTER_ROOT}/usr/share/metainfo/ca.auxinux.Center.metainfo.xml"
 install -D -m 0644 "${CENTER_DIR}/data/auxinux-assistant.desktop" \
   "${CENTER_ROOT}/etc/xdg/autostart/auxinux-assistant.desktop"
+install -D -m 0644 "${CENTER_DIR}/data/apt/51auxinux-center-icons" \
+  "${CENTER_ROOT}/etc/apt/apt.conf.d/51auxinux-center-icons"
 install -D -m 0755 "${CENTER_DIR}/helper/auxinux-source-helper" \
   "${CENTER_ROOT}/usr/libexec/auxinux/auxinux-source-helper"
 install -D -m 0755 "${CENTER_DIR}/helper/auxinux-assistant-apply" \
@@ -184,7 +186,8 @@ install -D -m 0644 "${SCRIPT_DIR}/user-dirs/auxinux-user-dirs.desktop" \
 install -d -m 0755 "${CENTER_ROOT}/DEBIAN"
 # /etc/xdg/kiorc est passe a auxinuxos-release (Replaces/Breaks plus bas).
 printf '%s\n' /etc/xdg/autostart/auxinux-assistant.desktop \
-  /etc/xdg/autostart/auxinux-user-dirs.desktop >"${CENTER_ROOT}/DEBIAN/conffiles"
+  /etc/xdg/autostart/auxinux-user-dirs.desktop \
+  /etc/apt/apt.conf.d/51auxinux-center-icons >"${CENTER_ROOT}/DEBIAN/conffiles"
 
 # Bibliotheques liees au binaire (libc, libgcc, libssl...), calculees par
 # dpkg-shlibdeps quand il est la. libwayland-client et libxkbcommon sont
@@ -198,7 +201,7 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   SHLIBS="$(cd "${WORK}/shlibs" && dpkg-shlibdeps -O "${CENTER_ROOT}/usr/bin/auxinux-center" 2>/dev/null \
     | sed -n 's/^shlibs:Depends=//p')"
 fi
-DEPENDS="auxi (= ${VERSION}), pkexec, flatpak, zenity, libwayland-client0, libxkbcommon0"
+DEPENDS="auxi (= ${VERSION}), pkexec, flatpak, curl, zenity, libwayland-client0, libxkbcommon0"
 [[ -n "${SHLIBS}" ]] && DEPENDS="${DEPENDS}, ${SHLIBS}"
 
 cat >"${CENTER_ROOT}/DEBIAN/control" <<EOF

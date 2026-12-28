@@ -65,7 +65,10 @@ impl Operation {
                 // en cours, sinon elle repartirait de zero a chaque etape.
                 self.step = match &self.stage {
                     Some((index, total, name)) => Step {
-                        label: format!("Étape {index} sur {total} — {name} — {label}"),
+                        label: tf!(
+                            "Étape {index} sur {total} — {name} — {label}",
+                            "Step {index} of {total} — {name} — {label}"
+                        ),
                         fraction: Some(((*index - 1) as f32 + fraction) / *total as f32),
                         detail: shorten(&detail),
                     },
@@ -78,12 +81,18 @@ impl Operation {
             }
             Parsed::Stage { index, total, label } => {
                 self.step = Step {
-                    label: format!("Étape {index} sur {total} — {label}"),
+                    label: tf!(
+                        "Étape {index} sur {total} — {label}",
+                        "Step {index} of {total} — {label}"
+                    ),
                     fraction: Some((index - 1) as f32 / total as f32),
                     detail: String::new(),
                 };
                 self.stage = Some((index, total, label.clone()));
-                self.push_log(format!("== Étape {index} sur {total}: {label}"));
+                self.push_log(tf!(
+                    "== Étape {index} sur {total}: {label}",
+                    "== Step {index} of {total}: {label}"
+                ));
             }
             Parsed::Log(text) => {
                 self.step.detail = shorten(&text);
@@ -112,7 +121,7 @@ fn shorten(text: &str) -> String {
     }
 }
 
-pub fn view(op: &Operation) -> Element<'_, Message> {
+pub fn view<'a>(op: &'a Operation, queue: &VecDeque<super::store::Job>) -> Element<'a, Message> {
     let (icon, headline) = match &op.result {
         None => (
             crate::ui::icon("content-loading-symbolic", &["process-working-symbolic"]),
@@ -120,24 +129,36 @@ pub fn view(op: &Operation) -> Element<'_, Message> {
         ),
         Some(r) if r.ok => (
             crate::ui::icon("emblem-ok-symbolic", &["object-select-symbolic"]),
-            format!("{} — terminé", op.title),
+            tf!("{} — terminé", "{} — done", op.title),
         ),
         Some(_) => (
             crate::ui::icon("dialog-error-symbolic", &["dialog-error", "data-error"]),
-            format!("{} — échec", op.title),
+            tf!("{} — échec", "{} — failed", op.title),
         ),
     };
 
     let mut actions = widget::Row::new().spacing(8).align_y(iced::Alignment::Center);
     if op.show_log {
         actions = actions
-            .push(widget::button::text("Copier le journal").on_press(Message::CopyLog))
-            .push(widget::button::text("Masquer le détail").on_press(Message::ToggleLog));
+            .push(widget::button::text(t!(
+                "Copier le journal",
+                "Copy the log"
+            )).on_press(Message::CopyLog))
+            .push(widget::button::text(t!(
+                "Masquer le détail",
+                "Hide details"
+            )).on_press(Message::ToggleLog));
     } else {
-        actions = actions.push(widget::button::text("Voir le détail").on_press(Message::ToggleLog));
+        actions = actions.push(widget::button::text(t!(
+            "Voir le détail",
+            "Show details"
+        )).on_press(Message::ToggleLog));
     }
     if !op.running() {
-        actions = actions.push(widget::button::text("Fermer").on_press(Message::DismissOperation));
+        actions = actions.push(widget::button::text(t!(
+            "Fermer",
+            "Close"
+        )).on_press(Message::DismissOperation));
     }
 
     let mut column = widget::Column::new().spacing(8).push(
@@ -173,6 +194,24 @@ pub fn view(op: &Operation) -> Element<'_, Message> {
         Some(result) => column = column.push(widget::text::body(result.message.clone())),
     }
 
+    if !queue.is_empty() {
+        let names: Vec<&str> = queue.iter().map(|j| j.target.name.as_str()).collect();
+        let names = names.join(", ");
+        column = column.push(
+            widget::Row::new()
+                .spacing(8)
+                .align_y(iced::Alignment::Center)
+                .push(
+                    widget::text::caption(tf!("En attente: {names}", "Waiting: {names}"))
+                        .width(iced::Length::Fill),
+                )
+                .push(
+                    widget::button::text(t!("Annuler l'attente", "Cancel waiting"))
+                        .on_press(Message::ClearQueue),
+                ),
+        );
+    }
+
     if op.show_log {
         let skip = op.log.len().saturating_sub(LOG_SHOWN);
         let shown = op
@@ -183,7 +222,7 @@ pub fn view(op: &Operation) -> Element<'_, Message> {
             .collect::<Vec<_>>()
             .join("\n");
         let shown = if shown.is_empty() {
-            "Aucune sortie pour le moment.".to_string()
+            t!("Aucune sortie pour le moment.", "No output yet.").to_string()
         } else {
             shown
         };

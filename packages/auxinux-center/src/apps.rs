@@ -6,19 +6,22 @@
 //! sur AuxiNux (DEB). Si elle n'existe PAS sur Flathub mais est disponible en
 //! DEB, elle est affichee avec la source AuxiNux (DEB).
 //!
-//! Les metadonnees riches de la fiche (icone HD, captures, description) viennent
-//! de l'API publique Flathub v2; les icones des tuiles viennent du cache
-//! AppStream local de Flatpak (rapide, hors-ligne).
+//! Noms, icones, descriptions et captures viennent du catalogue local
+//! (catalog.rs): ni la recherche ni les fiches n'interrogent le reseau. Seules
+//! les captures d'ecran sont telechargees, a l'ouverture d'une fiche
+//! (shots.rs).
 
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
-use crate::model::{
-    ActionResult, AppDetails, AppEntry, AppStatus, SOURCE_DEB, SOURCE_FLATHUB,
-};
+use crate::catalog::{self, Bi, Catalog, Category, Entry, Shot};
+use crate::model::{ActionResult, AppEntry, AppStatus, Target, SOURCE_DEB, SOURCE_FLATHUB};
 use crate::progress;
-use crate::util::run;
+use crate::util::{run, run_c};
 
+/// Paquets DEB sans fiche au catalogue (outils en ligne de commande...)
+/// ajoutes a une recherche.
 const MAX_DEB_RESULTS: usize = 60;
+const MAX_RESULTS: usize = 200;
 
 /// identifiers reach `pkexec auxi/apt-get/flatpak <id>` as argv. argv
 /// means no shell injection, but an id starting with `-` would be read as an
@@ -70,20 +73,7 @@ fn apt_cache_bin() -> &'static str {
     }
 }
 
-/// Icone d'une app Flatpak depuis le cache AppStream local (hors-ligne).
-fn flatpak_icon_path(id: &str) -> String {
-    let arch = std::env::consts::ARCH; // "x86_64"
-    for size in ["128x128", "64x64"] {
-        let p = format!(
-            "/var/lib/flatpak/appstream/flathub/{arch}/active/icons/{size}/{id}.png"
-        );
-        if std::path::Path::new(&p).exists() {
-            return format!("file://{p}");
-        }
-    }
-    String::new()
-}
-
+/// Repli pour un paquet absent du catalogue de Debian.
 fn flatpak_matches_deb(app: &AppEntry, deb_name: &str) -> bool {
     let deb = deb_name.to_lowercase();
     let id = app.id.to_lowercase();
@@ -134,6 +124,13 @@ fn installed_index() -> (
     (flatpaks, debs)
 }
 
+/// Relit l'etat d'installation d'une seule fiche.
+pub fn refresh_installed(entry: &mut AppEntry) {
+    entry.installed_flathub = entry.has_source(SOURCE_FLATHUB) && run("flatpak", &["info", &entry.id]).ok;
+    entry.installed_deb = entry.has_source(SOURCE_DEB)
+        && run("dpkg-query", &["-W", "-f=${db:Status-Status}", entry.id_for(SOURCE_DEB)]).stdout == "installed";
+}
+
 /// Renseigne l'etat d'installation de chaque fiche d'une liste.
 fn mark_installed(entries: &mut [AppEntry]) {
     if entries.is_empty() {
@@ -152,155 +149,213 @@ fn mark_installed(entries: &mut [AppEntry]) {
     }
 }
 
-pub fn search(query: &str) -> Vec<AppEntry> {
-    search_with(query, &mut |_| {})
+/// Paquet DEB d'une application connue que le catalogue de Debian ne relie pas
+/// a sa fiche Flathub (LibreOffice, Lutris...). Un seul appel a apt-cache, au
+/// premier besoin.
+fn popular_deb(flatpak: &str) -> Option<String> {
+    static AVAILABLE: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    let deb = crate::popular::find(flatpak)?.deb;
+    if deb.is_empty() {
+        return None;
+    }
+    let available = AVAILABLE.get_or_init(|| {
+        let mut args = vec!["show", "--no-all-versions"];
+        args.extend(crate::popular::POPULAR.iter().map(|p| p.deb).filter(|d| !d.is_empty()));
+        run_c(apt_cache_bin(), &args)
+            .stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("Package: "))
+            .map(str::to_string)
+            .collect()
+    });
+    available.contains(deb).then(|| deb.to_string())
 }
 
-/// `search`, en annoncant chaque etape a `on_stage`: la recherche Flathub peut
-/// prendre de longues secondes (premiere lecture de l'AppStream), et sans
-/// nouvelles l'utilisateur croyait la fenetre figee.
-pub fn search_with(query: &str, on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
-    let query = query.trim();
-    if query.len() < 2 {
-        return Vec::new();
+/// Fiche affichee pour une entree du catalogue.
+fn from_catalog(e: &Entry) -> AppEntry {
+    let mut sources = Vec::new();
+    if !e.flatpak.is_empty() {
+        sources.push(SOURCE_FLATHUB.to_string());
     }
-
-    let mut entries: Vec<AppEntry> = Vec::new();
-
-    // --- Flathub (prioritaire) ---
-    on_stage("Recherche sur Flathub…");
-    let fp = run(
-        "flatpak",
-        &["search", "--columns=application,name,description,version", "--", query],
-    );
-    if fp.ok {
-        for line in fp.stdout.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let Some(cols) = flatpak_row(line) else { continue };
-            let id = cols[0];
-            entries.push(AppEntry {
-                id: id.to_string(),
-                name: cols.get(1).copied().unwrap_or(id).trim().to_string(),
-                summary: cols.get(2).copied().unwrap_or("").trim().to_string(),
-                version: cols.get(3).copied().unwrap_or("").trim().to_string(),
-                sources: vec![SOURCE_FLATHUB.into()],
-                default_source: SOURCE_FLATHUB.into(),
-                icon: flatpak_icon_path(id),
-                deb_name: None,
-                installed_flathub: false,
-                installed_deb: false,
-            });
-        }
+    let deb = if e.deb.is_empty() { popular_deb(&e.flatpak) } else { Some(e.deb.clone()) };
+    if deb.is_some() {
+        sources.push(SOURCE_DEB.to_string());
     }
-
-    // --- DEB (apt-cache search) ---
-    // "--": un terme commencant par un tiret etait lu comme une option par
-    // apt-cache.
-    on_stage("Recherche dans les paquets DEB d'AuxiNux…");
-    let deb = run(apt_cache_bin(), &["search", "--", query]);
-    if deb.ok {
-        let mut added = 0usize;
-        for line in deb.stdout.lines() {
-            if added >= MAX_DEB_RESULTS {
-                break;
-            }
-            let Some((name, desc)) = line.split_once(" - ") else { continue };
-            let name = name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            if let Some(e) = entries.iter_mut().find(|e| flatpak_matches_deb(e, name)) {
-                if !e.has_source(SOURCE_DEB) {
-                    e.sources.push(SOURCE_DEB.into());
-                }
-                // Sans cette ligne, basculer la fiche sur DEB enverrait
-                // l'app-id Flatpak a apt-get.
-                e.deb_name.get_or_insert_with(|| name.to_string());
-                continue;
-            }
-            entries.push(AppEntry {
-                id: name.to_string(),
-                name: name.to_string(),
-                summary: desc.trim().to_string(),
-                version: String::new(),
-                sources: vec![SOURCE_DEB.into()],
-                default_source: SOURCE_DEB.into(),
-                icon: String::new(),
-                deb_name: Some(name.to_string()),
-                installed_flathub: false,
-                installed_deb: false,
-            });
-            added += 1;
-        }
+    let id = if e.flatpak.is_empty() { &e.deb } else { &e.flatpak };
+    AppEntry {
+        id: id.clone(),
+        name: e.name.text().to_string(),
+        summary: e.summary.text().to_string(),
+        version: e.version.clone(),
+        default_source: sources.first().cloned().unwrap_or_default(),
+        sources,
+        icon: e.icon(),
+        deb_name: deb,
+        verified: e.verified,
+        ..Default::default()
     }
+}
 
-    on_stage("Vérification des applications déjà installées…");
+/// Telecharge le catalogue de Flathub s'il manque (premiere utilisation: il
+/// n'est pas dans l'image). Sans mot de passe pour la session active.
+fn ensure_flathub(on_stage: &mut dyn FnMut(&str)) -> std::sync::Arc<Catalog> {
+    let catalog = catalog::load(on_stage);
+    if catalog.has_flathub {
+        return catalog;
+    }
+    download_catalog(on_stage);
+    catalog::load(on_stage)
+}
+
+/// `flatpak update --appstream`: telecharge ou rafraichit le catalogue.
+pub fn download_catalog(on_stage: &mut dyn FnMut(&str)) -> ActionResult {
+    on_stage(t!(
+        "Téléchargement du catalogue de Flathub (environ 50 Mo)…",
+        "Downloading the Flathub catalogue (about 50 MB)…"
+    ));
+    let out = run("flatpak", &["update", "--appstream", "-y", "--noninteractive"]);
+    if out.ok {
+        ActionResult::ok(t!("Catalogue à jour", "Catalogue up to date"))
+    } else {
+        ActionResult::err(tf!(
+            "Le catalogue de Flathub n'a pas pu être téléchargé: {}",
+            "The Flathub catalogue could not be downloaded: {}",
+            out.stderr.trim()
+        ))
+    }
+}
+
+/// Vrai si le catalogue de Flathub est sur la machine.
+pub fn catalog_ready() -> bool {
+    catalog::load(&mut |_| {}).has_flathub
+}
+
+/// Recherche dans le catalogue seul: assez rapide pour suivre la frappe.
+pub fn quick_search(query: &str) -> Vec<AppEntry> {
+    let catalog = catalog::load(&mut |_| {});
+    let mut entries: Vec<AppEntry> =
+        catalog.search(query).into_iter().take(MAX_RESULTS).map(from_catalog).collect();
     mark_installed(&mut entries);
     entries
 }
 
-/// Selection d'applications mises en avant a l'ouverture (Flathub + DEB si disponible).
+pub fn search(query: &str) -> Vec<AppEntry> {
+    search_with(query, &mut |_| {})
+}
+
+/// Recherche complete: catalogue (telecharge au besoin), puis les paquets DEB
+/// qui n'y ont pas de fiche. Chaque etape est annoncee a `on_stage`.
+pub fn search_with(query: &str, on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return Vec::new();
+    }
+    let catalog = ensure_flathub(on_stage);
+    let mut entries: Vec<AppEntry> =
+        catalog.search(query).into_iter().take(MAX_RESULTS).map(from_catalog).collect();
+
+    // "--": un terme commencant par un tiret etait lu comme une option par
+    // apt-cache.
+    on_stage(t!("Recherche dans les paquets DEB…", "Searching DEB packages…"));
+    let deb = run(apt_cache_bin(), &["search", "--", query]);
+    let mut known: std::collections::HashSet<String> =
+        entries.iter().filter_map(|e| e.deb_name.clone()).collect();
+    let mut added = 0usize;
+    for line in deb.stdout.lines() {
+        if added >= MAX_DEB_RESULTS {
+            break;
+        }
+        let Some((name, desc)) = line.split_once(" - ") else { continue };
+        let name = name.trim();
+        if name.is_empty() || !known.insert(name.to_string()) {
+            continue;
+        }
+        // Meme application, sous un nom que le catalogue ne relie pas.
+        if let Some(e) = entries
+            .iter_mut()
+            .find(|e| !e.has_source(SOURCE_DEB) && flatpak_matches_deb(e, name))
+        {
+            e.sources.push(SOURCE_DEB.into());
+            e.deb_name = Some(name.to_string());
+            continue;
+        }
+        // Le paquet a une fiche au catalogue: elle a une icone et un vrai nom.
+        entries.push(match catalog.deb(name).filter(|c| c.flatpak.is_empty()) {
+            Some(c) => from_catalog(c),
+            None => AppEntry {
+                id: name.to_string(),
+                name: name.to_string(),
+                summary: desc.trim().to_string(),
+                sources: vec![SOURCE_DEB.into()],
+                default_source: SOURCE_DEB.into(),
+                icon: catalog::theme_icon(name).unwrap_or_default(),
+                deb_name: Some(name.to_string()),
+                ..Default::default()
+            },
+        });
+        added += 1;
+    }
+
+    mark_installed(&mut entries);
+    entries
+}
+
+/// Fiche d'une application par son identifiant Flatpak ou son paquet.
+pub fn entry(id: &str) -> Option<AppEntry> {
+    let catalog = catalog::load(&mut |_| {});
+    let mut found = [from_catalog(catalog.flatpak(id).or_else(|| catalog.deb(id))?)];
+    mark_installed(&mut found);
+    let [entry] = found;
+    Some(entry)
+}
+
+/// Applications d'un rayon.
+pub fn category_with(category: Category, on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
+    let catalog = ensure_flathub(on_stage);
+    let mut entries: Vec<AppEntry> = catalog.category(category).into_iter().map(from_catalog).collect();
+    mark_installed(&mut entries);
+    entries
+}
+
+/// Selection d'applications mises en avant a l'ouverture.
 pub fn featured() -> Vec<AppEntry> {
     featured_with(&mut |_| {})
 }
 
-/// `featured`, en annoncant chaque etape a `on_stage`.
+/// `featured`, en annoncant chaque etape a `on_stage`. Ne telecharge rien:
+/// ouvrir le centre ne doit pas contacter Flathub. Sans catalogue, la page
+/// montre ces applications sans leur fiche complete, et propose de le
+/// telecharger.
 pub fn featured_with(on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
-    // (flatpak_id, nom, resume, paquet_deb_candidat)
-    let curated: &[(&str, &str, &str, &str)] = &[
-        ("org.videolan.VLC",          "VLC",        "Lecteur multimédia universel",              "vlc"),
-        ("org.mozilla.firefox",        "Firefox",    "Navigateur web respectueux de la vie privée","firefox"),
-        ("org.gimp.GIMP",              "GIMP",       "Retouche et édition d'images",              "gimp"),
-        ("org.kde.krita",              "Krita",      "Peinture numérique et illustration",         "krita"),
-        ("org.libreoffice.LibreOffice","LibreOffice","Suite bureautique complète",                  "libreoffice"),
-        ("com.obsproject.Studio",      "OBS Studio", "Enregistrement et streaming vidéo",          "obs-studio"),
-        ("org.blender.Blender",        "Blender",    "Création 3D, animation, rendu",              "blender"),
-        ("org.kde.kdenlive",           "Kdenlive",   "Montage vidéo non linéaire",                 "kdenlive"),
-        ("org.audacityteam.Audacity",  "Audacity",   "Édition audio multipiste",                   "audacity"),
-        ("org.inkscape.Inkscape",      "Inkscape",   "Dessin vectoriel",                           "inkscape"),
-        ("org.signal.Signal",          "Signal",     "Messagerie chiffrée, vie privée",            "signal-desktop"),
-        ("org.telegram.desktop",       "Telegram",   "Messagerie rapide",                          "telegram-desktop"),
-    ];
-
-    // Verification des paquets DEB en un seul appel apt-cache.
-    let deb_candidates: Vec<&str> = curated.iter().map(|(_, _, _, d)| *d).collect();
-    let mut args = vec!["show", "--no-all-versions"];
-    args.extend(deb_candidates.iter().copied());
-    on_stage("Vérification des paquets DEB disponibles…");
-    let deb_out = run(apt_cache_bin(), &args);
-    let mut available_debs: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for line in deb_out.stdout.lines() {
-        if let Some(rest) = line.strip_prefix("Package:") {
-            available_debs.insert(rest.trim().to_string());
-        }
-    }
-
-    let mut entries: Vec<AppEntry> = curated
+    let catalog = catalog::load(on_stage);
+    let mut entries: Vec<AppEntry> = crate::popular::FEATURED
         .iter()
-        .map(|(id, name, summary, deb)| {
-            let mut sources = vec![SOURCE_FLATHUB.into()];
-            let mut deb_name = None;
-            if available_debs.contains(*deb) {
-                sources.push(SOURCE_DEB.into());
-                deb_name = Some((*deb).to_string());
+        .filter_map(|(id, name)| {
+            if let Some(e) = catalog.flatpak(id) {
+                return Some(from_catalog(e));
             }
-            AppEntry {
+            // Retiree de Flathub depuis: ne plus la proposer.
+            if catalog.has_flathub {
+                return None;
+            }
+            let known = crate::popular::find(id)?;
+            let deb = catalog.deb(known.deb);
+            let summary = deb.map(|d| d.summary.clone()).unwrap_or_default();
+            Some(AppEntry {
                 id: id.to_string(),
                 name: name.to_string(),
-                summary: summary.to_string(),
-                version: String::new(),
-                sources,
+                // popular.rs n'est qu'en francais: en anglais, mieux vaut rien.
+                summary: match summary.get(crate::lang::en()) {
+                    _ if !crate::lang::en() && summary.fr.is_empty() && !known.summary.is_empty() => known.summary.into(),
+                    text => text.into(),
+                },
+                sources: vec![SOURCE_FLATHUB.into()],
                 default_source: SOURCE_FLATHUB.into(),
-                icon: flatpak_icon_path(id),
-                deb_name,
-                installed_flathub: false,
-                installed_deb: false,
-            }
+                icon: deb.map(Entry::icon).or_else(|| catalog::theme_icon(id)).unwrap_or_default(),
+                ..Default::default()
+            })
         })
         .collect();
-    on_stage("Vérification des applications déjà installées…");
     mark_installed(&mut entries);
     entries
 }
@@ -309,69 +364,84 @@ pub fn list_installed() -> Vec<AppEntry> {
     list_installed_with(&mut |_| {})
 }
 
-/// `list_installed`, en annoncant chaque etape a `on_stage`.
+/// Applications installees, triees par nom. Chaque etape est annoncee.
 pub fn list_installed_with(on_stage: &mut dyn FnMut(&str)) -> Vec<AppEntry> {
+    let catalog = catalog::load(on_stage);
     let mut entries: Vec<AppEntry> = Vec::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    // --- Applications Flatpak ---
-    on_stage("Lecture des applications Flatpak…");
-    let fp = run(
-        "flatpak",
-        &["list", "--app", "--columns=application,name,version,origin"],
-    );
-    if fp.ok {
-        for line in fp.stdout.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let Some(cols) = flatpak_row(line) else { continue };
-            let id = cols[0];
-            let name = cols.get(1).copied().unwrap_or(id).trim().to_string();
-            seen.insert(name.to_lowercase());
-            entries.push(AppEntry {
-                id: id.to_string(),
-                name,
-                summary: format!("Flatpak — origine: {}", cols.get(3).copied().unwrap_or("").trim()),
-                version: cols.get(2).copied().unwrap_or("").trim().to_string(),
-                sources: vec![SOURCE_FLATHUB.into()],
-                default_source: SOURCE_FLATHUB.into(),
-                icon: flatpak_icon_path(id),
-                deb_name: None,
-                installed_flathub: false,
-                installed_deb: false,
-            });
-        }
+    on_stage(t!("Lecture des applications Flatpak…", "Reading Flatpak applications…"));
+    let fp = run("flatpak", &["list", "--app", "--columns=application,name,version,size"]);
+    for line in fp.stdout.lines() {
+        let Some(cols) = flatpak_row(line) else { continue };
+        let col = |i: usize| cols.get(i).copied().unwrap_or("").to_string();
+        let mut entry = match catalog.flatpak(cols[0]) {
+            Some(e) => from_catalog(e),
+            None => AppEntry {
+                id: col(0),
+                name: col(1),
+                icon: catalog::theme_icon(cols[0]).unwrap_or_default(),
+                ..Default::default()
+            },
+        };
+        // Cette fiche decrit l'application Flatpak installee, elle seule: son
+        // equivalent DEB a sa propre fiche s'il est installe aussi.
+        entry.sources = vec![SOURCE_FLATHUB.into()];
+        entry.default_source = SOURCE_FLATHUB.into();
+        entry.deb_name = None;
+        entry.version = col(2);
+        entry.size = localized_size(&col(3));
+        entry.installed_flathub = true;
+        entries.push(entry);
     }
 
-    // --- Applications DEB installees (entrees de menu .desktop) ---
     // On resout le NOM DE PAQUET de chaque .desktop (l'id du fichier, ex.
     // org.kde.kate, n'est pas le paquet "kate") pour que install/remove/status
     // fonctionnent ensuite.
-    on_stage("Lecture des applications du système (DEB)…");
+    on_stage(t!("Lecture des applications du système (DEB)…", "Reading system applications (DEB)…"));
     let pkg_map = desktop_package_map();
-    if let Ok(rd) = std::fs::read_dir("/usr/share/applications") {
-        for f in rd.flatten() {
-            let path = f.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
-                continue;
-            }
-            if let Some(app) = parse_desktop(&path, &pkg_map) {
-                if seen.insert(app.name.to_lowercase()) {
-                    entries.push(app);
-                }
-            }
+    let packages = installed_packages();
+    let mut seen = std::collections::HashSet::new();
+    let mut files: Vec<_> = std::fs::read_dir("/usr/share/applications")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "desktop"))
+        .collect();
+    files.sort();
+    for path in files {
+        let Some(mut app) = parse_desktop(&path, &pkg_map) else { continue };
+        if !seen.insert(app.name.to_lowercase()) {
+            continue;
         }
+        if let Some((version, kib)) = packages.get(&app.id) {
+            app.version = version.clone();
+            app.size = format_bytes(kib * 1024);
+        }
+        app.installed_deb = true;
+        entries.push(app);
     }
 
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    // Cette liste ne contient que des applications installees, par
-    // construction: inutile de relancer l'inventaire.
-    for entry in entries.iter_mut() {
-        entry.installed_flathub = entry.has_source(SOURCE_FLATHUB);
-        entry.installed_deb = entry.has_source(SOURCE_DEB);
-    }
+    entries.sort_by_cached_key(|e| catalog::fold(&e.name));
     entries
+}
+
+/// Paquets DEB installes: nom -> (version, taille en Kio).
+fn installed_packages() -> std::collections::HashMap<String, (String, u64)> {
+    let out = run(
+        "dpkg-query",
+        &["-W", "-f=${db:Status-Status}\t${Package}\t${Version}\t${Installed-Size}\n"],
+    );
+    out.stdout
+        .lines()
+        .filter_map(|l| {
+            let mut c = l.split('\t');
+            (c.next()? == "installed").then_some(())?;
+            let (name, version) = (c.next()?, c.next()?);
+            let size = c.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            Some((name.to_string(), (version.to_string(), size)))
+        })
+        .collect()
 }
 
 /// Construit une table {nom-de-fichier-.desktop-sans-extension -> paquet} via
@@ -453,7 +523,8 @@ fn parse_desktop(
     if !is_app || hidden {
         return None;
     }
-    let final_name = if !name_fr.is_empty() { name_fr } else { name };
+    let french = !crate::lang::en();
+    let final_name = if french && !name_fr.is_empty() { name_fr } else { name };
     if final_name.is_empty() {
         return None;
     }
@@ -462,14 +533,13 @@ fn parse_desktop(
     Some(AppEntry {
         id: id.clone(),
         name: final_name,
-        summary: if !comment_fr.is_empty() { comment_fr } else { comment },
+        summary: if french && !comment_fr.is_empty() { comment_fr } else { comment },
         version: String::new(),
         sources: vec![SOURCE_DEB.into()],
         default_source: SOURCE_DEB.into(),
-        icon,
+        icon: catalog::theme_icon(&icon).unwrap_or_default(),
         deb_name: Some(id),
-        installed_flathub: false,
-        installed_deb: false,
+        ..Default::default()
     })
 }
 
@@ -477,66 +547,122 @@ fn parse_desktop(
 // Fiche detaillee
 // ---------------------------------------------------------------------------
 
-pub fn app_details(id: &str, source: &str) -> AppDetails {
-    if source != SOURCE_DEB {
-        if let Some(d) = flathub_details(id) {
-            return d;
-        }
-    }
-    deb_details(id)
+/// Fiche complete d'une application, pour une source donnee.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppDetails {
+    pub description: Bi,
+    pub notes: Bi,
+    pub version: String,
+    /// Date de la derniere version, « 2026-12-08 ».
+    pub released: String,
+    pub license: String,
+    pub homepage: String,
+    pub developer: String,
+    pub categories: Vec<Category>,
+    pub shots: Vec<Shot>,
+    /// Tailles deja mises en forme; vides si inconnues.
+    pub download_size: String,
+    pub installed_size: String,
 }
 
-fn flathub_details(id: &str) -> Option<AppDetails> {
-    let url = format!("https://flathub.org/api/v2/appstream/{id}");
-    let out = run("curl", &["-fsSL", "--max-time", "12", &url]);
-    if !out.ok || out.stdout.trim().is_empty() {
-        return None;
+/// Fiche du catalogue: immediate, sans aucune commande.
+pub fn app_details(id: &str, source: &str) -> AppDetails {
+    let catalog = catalog::current().unwrap_or_else(|| catalog::load(&mut |_| {}));
+    let entry = if source == SOURCE_DEB { catalog.deb(id) } else { catalog.flatpak(id) };
+    let Some(entry) = entry else { return AppDetails::default() };
+    let d = catalog.details(entry);
+    AppDetails {
+        description: d.description,
+        shots: d.shots,
+        license: d.license,
+        homepage: d.homepage,
+        developer: entry.developer.clone(),
+        categories: entry.categories.clone(),
+        // Version, date et nouveautes decrivent l'edition de Flathub: Debian
+        // stable a la sienne, souvent plus ancienne.
+        version: if source == SOURCE_DEB { String::new() } else { entry.version.clone() },
+        released: if source == SOURCE_DEB || d.released == 0 { String::new() } else { iso_date(d.released) },
+        notes: if source == SOURCE_DEB { Bi::default() } else { d.notes },
+        ..Default::default()
     }
-    let v: Value = serde_json::from_str(&out.stdout).ok()?;
-    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+}
 
-    let version = v
-        .get("releases")
-        .and_then(|r| r.as_array())
-        .and_then(|a| a.first())
-        .and_then(|r| r.get("version"))
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let homepage = v
-        .get("urls")
-        .and_then(|u| u.get("homepage"))
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let mut screenshots = Vec::new();
-    if let Some(arr) = v.get("screenshots").and_then(|s| s.as_array()) {
-        for sc in arr.iter().take(4) {
-            if let Some(sizes) = sc.get("sizes").and_then(|z| z.as_array()) {
-                let pick = sizes
-                    .iter()
-                    .find(|s| s.get("width").and_then(|w| w.as_str()) == Some("752"))
-                    .or_else(|| sizes.iter().find(|s| s.get("width").and_then(|w| w.as_str()) == Some("624")))
-                    .or_else(|| sizes.first());
-                if let Some(p) = pick.and_then(|p| p.get("src")).and_then(|x| x.as_str()) {
-                    screenshots.push(p.to_string());
-                }
-            }
+/// `app_details`, complete par ce que seuls flatpak et apt savent: tailles,
+/// version du paquet DEB, description d'un paquet sans fiche. Interroge
+/// Flathub pour les tailles: a appeler apres avoir affiche la fiche.
+pub fn complete_details(id: &str, source: &str) -> AppDetails {
+    let mut d = app_details(id, source);
+    if !is_safe_app_id(id) {
+        return d;
+    }
+    if source == SOURCE_DEB {
+        let show = run_c(apt_cache_bin(), &["show", "--no-all-versions", id]).stdout;
+        let bytes = |key: &str| line_value(&show, key).parse::<u64>().unwrap_or(0);
+        d.version = line_value(&show, "Version:");
+        d.download_size = format_bytes(bytes("Size:"));
+        d.installed_size = format_bytes(bytes("Installed-Size:") * 1024);
+        if d.homepage.is_empty() {
+            d.homepage = line_value(&show, "Homepage:");
         }
+        if d.description.is_empty() {
+            // Dans la langue de la session, cette fois: Debian traduit ses
+            // descriptions de paquets.
+            let own = deb_description(&run(apt_cache_bin(), &["show", "--no-all-versions", id]).stdout);
+            let en = deb_description(&show);
+            d.description = if own == en { Bi { fr: String::new(), en } } else { Bi { fr: own, en } };
+        }
+    } else {
+        let info = run_c("flatpak", &["remote-info", "flathub", id]).stdout;
+        d.download_size = localized_size(&line_value(&info, "Download:"));
+        d.installed_size = localized_size(&line_value(&info, "Installed:"));
     }
+    d
+}
 
-    Some(AppDetails {
-        name: if s("name").is_empty() { id.to_string() } else { s("name") },
-        summary: s("summary"),
-        description: strip_html(&s("description")),
-        version,
-        license: s("project_license"),
-        homepage,
-        icon: s("icon"),
-        screenshots,
-    })
+/// Taille en octets, dans la langue de l'interface; vide si nulle.
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes == 0 {
+        return String::new();
+    }
+    let units = if crate::lang::en() { ["kB", "MB", "GB"] } else { ["ko", "Mo", "Go"] };
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < 2 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let text = if value < 10.0 { format!("{value:.1}") } else { format!("{value:.0}") };
+    localized_size(&format!("{text} {}", units[unit]))
+}
+
+/// Taille ecrite par flatpak (« 108.3 MB », « 108,3 Mo », espace insecable),
+/// dans la langue de l'interface.
+fn localized_size(text: &str) -> String {
+    let text = text.replace(['\u{a0}', '\u{202f}'], " ");
+    let text = text.trim();
+    if text.is_empty() || !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return String::new();
+    }
+    if crate::lang::en() {
+        text.replace(',', ".").replace("Go", "GB").replace("Mo", "MB").replace("ko", "kB")
+    } else {
+        text.replace('.', ",").replace("GB", "Go").replace("MB", "Mo").replace("kB", "ko")
+            .replace("bytes", "octets")
+    }
+}
+
+/// Secondes depuis 1970 -> « 2026-12-08 » (calendrier gregorien, UTC).
+fn iso_date(secs: i64) -> String {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// Valeur d'un champ « Description: » ou « Description-fr: » (apt-cache show
@@ -553,81 +679,116 @@ fn description_field(line: &str) -> Option<&str> {
     lang_ok.then_some(value)
 }
 
-fn deb_details(id: &str) -> AppDetails {
-    let out = run(apt_cache_bin(), &["show", id]);
-    let mut summary = String::new();
-    let mut description = String::new();
-    let mut version = String::new();
-    let mut homepage = String::new();
-    if out.ok {
-        let mut in_desc = false;
-        for line in out.stdout.lines() {
-            if let Some(rest) = description_field(line) {
-                if summary.is_empty() {
-                    summary = rest.trim().to_string();
-                }
-                in_desc = true;
-                continue;
+/// Description longue d'`apt-cache show`: les lignes d'un paragraphe sont
+/// recollees, les listes et les lignes en retrait gardent leur forme.
+fn deb_description(show: &str) -> String {
+    let mut lines = show.lines().skip_while(|l| description_field(l).is_none());
+    let Some(summary) = lines.next().and_then(description_field) else { return String::new() };
+    let mut out = String::new();
+    for line in lines.take_while(|l| l.starts_with(' ')) {
+        let text = line.trim();
+        if text == "." {
+            out.push_str("\n\n");
+        } else if line.starts_with("  ") || text.starts_with(['*', '-', '•']) {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
             }
-            if let Some(rest) = line.strip_prefix("Version:") {
-                if version.is_empty() {
-                    version = rest.trim().to_string();
-                }
-                continue;
+            out.push_str(text);
+            out.push('\n');
+        } else {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push(' ');
             }
-            if let Some(rest) = line.strip_prefix("Homepage:") {
-                homepage = rest.trim().to_string();
-                continue;
-            }
-            if in_desc {
-                if line.starts_with(' ') {
-                    let t = line.trim();
-                    description.push_str(if t == "." { "" } else { t });
-                    description.push('\n');
-                } else {
-                    in_desc = false;
-                }
-            }
+            out.push_str(text);
         }
     }
-    AppDetails {
-        name: id.to_string(),
-        summary,
-        description: description.trim().to_string(),
-        version,
-        license: String::new(),
-        homepage,
-        icon: String::new(),
-        screenshots: vec![],
+    let out = out.trim();
+    if out.is_empty() { summary.trim().to_string() } else { out.to_string() }
+}
+
+// ---------------------------------------------------------------------------
+// Ouvrir une application
+// ---------------------------------------------------------------------------
+
+/// Ouvre une application installee. Le resultat ne dit que si elle a pu etre
+/// lancee: elle vit ensuite sans le centre.
+pub fn open(target: &Target) -> ActionResult {
+    if !is_safe_app_id(&target.id) {
+        return ActionResult::err(t!(
+            "identifiant d'application invalide",
+            "invalid application identifier"
+        ));
+    }
+    if target.source != SOURCE_DEB {
+        return crate::util::spawn("flatpak", &["run", &target.id]);
+    }
+    let files = run("dpkg", &["-L", &target.id]).stdout;
+    let launcher = files
+        .lines()
+        .filter(|l| l.starts_with("/usr/share/applications/") && l.ends_with(".desktop"))
+        .find(|l| parse_desktop(std::path::Path::new(l), &Default::default()).is_some());
+    match launcher {
+        Some(path) => crate::util::spawn("gio", &["launch", path]),
+        None => ActionResult::err(tf!(
+            "« {} » n'a pas de fenêtre à ouvrir: c'est un programme de terminal ou un composant.",
+            "“{}” has no window to open: it is a terminal program or a component.",
+            target.name
+        )),
     }
 }
 
-/// Convertit la description HTML de Flathub en texte lisible.
-fn strip_html(s: &str) -> String {
-    let pre = s
-        .replace("</p>", "\n\n")
-        .replace("<br>", "\n")
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("<li>", "• ")
-        .replace("</li>", "\n");
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in pre.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
+/// Consequences d'une desinstallation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Removal {
+    /// Autres paquets emportes avec celui-ci.
+    pub also: Vec<String>,
+    /// Elements du systeme touches: la desinstallation est alors refusee ici.
+    pub blocked: Vec<String>,
+}
+
+/// Paquets sans lesquels AuxiNux OS n'est plus lui-meme. dpkg en protege deja
+/// une partie; les autres disparaissaient d'un clic avec une de leurs
+/// dependances.
+const CORE: [&str; 5] = ["auxinuxos-release", "auxinux-center", "auxinux-shell", "auxinux-cli", "auxi"];
+
+/// Ce que retirerait la desinstallation d'un paquet DEB: apt emporte tout ce
+/// qui en depend, parfois bien plus que prevu.
+pub fn removal_preview(id: &str) -> Result<Removal, String> {
+    if !is_safe_app_id(id) {
+        return Err(t!("identifiant d'application invalide", "invalid application identifier").into());
     }
-    out.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .trim()
-        .to_string()
+    let out = run_c(apt_get_bin(), &["-s", "remove", "--", id]);
+    let all = removed_packages(&out.stdout);
+    if all.is_empty() {
+        return refused_removal(id, &out.stderr);
+    }
+    let protected = run("dpkg-query", &["-W", "-f=${Package} ${Essential} ${Protected}\n"]).stdout;
+    let guarded = |p: &str| {
+        CORE.contains(&p)
+            || protected.lines().any(|l| l.split_once(' ').is_some_and(|(n, flags)| n == p && flags.contains("yes")))
+    };
+    Ok(Removal {
+        blocked: all.iter().filter(|p| guarded(p)).cloned().collect(),
+        also: all.into_iter().filter(|p| p != id).collect(),
+    })
+}
+
+/// apt refuse la simulation. Le paquet d'edition, protege, exige le Shell et
+/// les applications d'AuxiNux OS: c'est alors un element du systeme, a dire en
+/// une phrase et non par les vingt lignes du solveur.
+fn refused_removal(id: &str, stderr: &str) -> Result<Removal, String> {
+    if stderr.contains(CORE[0]) {
+        return Ok(Removal { blocked: vec![id.to_string()], ..Default::default() });
+    }
+    Err(stderr.lines().find(|l| l.starts_with("E: ")).unwrap_or(stderr.trim()).to_string())
+}
+
+fn removed_packages(simulation: &str) -> Vec<String> {
+    simulation
+        .lines()
+        .filter_map(|l| l.strip_prefix("Remv ")?.split_whitespace().next())
+        .map(str::to_string)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -695,9 +856,12 @@ fn line_value(text: &str, key: &str) -> String {
 
 pub fn install(id: &str, source: &str, on_line: &mut dyn FnMut(&str)) -> ActionResult {
     if !is_safe_app_id(id) {
-        return ActionResult::err("identifiant d'application invalide");
+        return ActionResult::err(t!(
+            "identifiant d'application invalide",
+            "invalid application identifier"
+        ));
     }
-    let done = format!("Installé: {id}");
+    let done = tf!("Installé: {id}", "Installed: {id}");
     match source {
         SOURCE_FLATHUB | "flatpak" => progress::user(
             "flatpak",
@@ -713,27 +877,38 @@ pub fn install(id: &str, source: &str, on_line: &mut dyn FnMut(&str)) -> ActionR
     }
 }
 
-pub fn remove(id: &str, source: &str, on_line: &mut dyn FnMut(&str)) -> ActionResult {
+/// `delete_data`: efface aussi les reglages et documents internes d'une
+/// application Flatpak (~/.var/app/ID). Sans effet pour un DEB, dont les
+/// reglages sont dans le dossier personnel, meles a ceux des autres.
+pub fn remove(id: &str, source: &str, delete_data: bool, on_line: &mut dyn FnMut(&str)) -> ActionResult {
     if !is_safe_app_id(id) {
-        return ActionResult::err("identifiant d'application invalide");
+        return ActionResult::err(t!(
+            "identifiant d'application invalide",
+            "invalid application identifier"
+        ));
     }
-    let done = format!("Désinstallé: {id}");
+    let done = tf!("Désinstallé: {id}", "Uninstalled: {id}");
     match source {
-        SOURCE_FLATHUB | "flatpak" => progress::user(
-            "flatpak",
-            &["uninstall", "-y", "--noninteractive", id],
-            on_line,
-            &done,
-        ),
+        SOURCE_FLATHUB | "flatpak" => {
+            let mut args = vec!["uninstall", "-y", "--noninteractive"];
+            if delete_data {
+                args.push("--delete-data");
+            }
+            args.push(id);
+            progress::user("flatpak", &args, on_line, &done)
+        }
         _ => progress::auxi(&["uninstall", "--deb", id], on_line, &done),
     }
 }
 
 pub fn update_app(id: &str, source: &str, on_line: &mut dyn FnMut(&str)) -> ActionResult {
     if !is_safe_app_id(id) {
-        return ActionResult::err("identifiant d'application invalide");
+        return ActionResult::err(t!(
+            "identifiant d'application invalide",
+            "invalid application identifier"
+        ));
     }
-    let done = "Mise à jour terminée";
+    let done = t!("Mise à jour terminée", "Update complete");
     match source {
         SOURCE_FLATHUB | "flatpak" => progress::user(
             "flatpak",
@@ -776,14 +951,29 @@ impl UpdateScan {
         match (self.deb_ok, self.flatpak_ok) {
             (true, true) => None,
             (false, true) => Some(
-                "La recherche des mises à jour du système a échoué (dépôt illisible ou \
-                 installation interrompue). Santé > « Vérifier l'intégrité » en donne la cause."
-                    .into(),
+                t!(
+                    "La recherche des mises à jour du système a échoué (dépôt illisible ou \
+                     installation interrompue). Santé > « Vérifier l'intégrité » en donne la cause.",
+                    "The search for system updates failed (unreadable repository or interrupted \
+                     installation). Health > “Check integrity” gives the cause."
+                )
+                .into(),
             ),
-            (true, false) => Some("Les applications Flatpak n'ont pas pu être vérifiées (Flathub injoignable).".into()),
+            (true, false) => Some(
+                t!(
+                    "Les applications Flatpak n'ont pas pu être vérifiées (Flathub injoignable).",
+                    "Flatpak applications could not be checked (Flathub unreachable)."
+                )
+                .into(),
+            ),
             (false, false) => Some(
-                "Aucune mise à jour n'a pu être vérifiée: ni le système (apt), ni les applications (Flathub)."
-                    .into(),
+                t!(
+                    "Aucune mise à jour n'a pu être vérifiée: ni le système (apt), ni les \
+                     applications (Flathub).",
+                    "No update could be checked: neither the system (apt) nor the applications \
+                     (Flathub)."
+                )
+                .into(),
             ),
         }
     }
@@ -792,31 +982,34 @@ impl UpdateScan {
 pub fn scan_updates_with(on_stage: &mut dyn FnMut(&str)) -> UpdateScan {
     let mut entries: Vec<AppEntry> = Vec::new();
 
+    let catalog = catalog::load(on_stage);
     // Flatpak apps with a newer commit on their remote.
-    on_stage("Interrogation de Flathub (applications Flatpak)…");
+    on_stage(t!(
+        "Interrogation de Flathub (applications Flatpak)…",
+        "Asking Flathub (Flatpak applications)…"
+    ));
     let fp = run(
         "flatpak",
-        &["remote-ls", "--updates", "--app", "--columns=application,name,version"],
+        &["remote-ls", "--updates", "--app", "--columns=application,name,version,download-size"],
     );
     if fp.ok {
         for line in fp.stdout.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
             let Some(cols) = flatpak_row(line) else { continue };
-            let id = cols[0];
-            entries.push(AppEntry {
-                id: id.to_string(),
-                name: cols.get(1).copied().unwrap_or(id).trim().to_string(),
-                summary: "Mise à jour Flatpak disponible".into(),
-                version: cols.get(2).copied().unwrap_or("").trim().to_string(),
-                sources: vec![SOURCE_FLATHUB.into()],
-                default_source: SOURCE_FLATHUB.into(),
-                icon: flatpak_icon_path(id),
-                deb_name: None,
-                installed_flathub: false,
-                installed_deb: false,
-            });
+            let col = |i: usize| cols.get(i).copied().unwrap_or("").to_string();
+            let mut entry = match catalog.flatpak(cols[0]) {
+                Some(e) => {
+                    let notes = catalog.details(e).notes.text().to_string();
+                    AppEntry { notes, ..from_catalog(e) }
+                }
+                None => AppEntry { id: col(0), name: col(1), ..Default::default() },
+            };
+            entry.sources = vec![SOURCE_FLATHUB.into()];
+            entry.default_source = SOURCE_FLATHUB.into();
+            entry.deb_name = None;
+            entry.version = col(2);
+            entry.size = localized_size(&col(3));
+            entry.installed_flathub = true;
+            entries.push(entry);
         }
     }
 
@@ -825,28 +1018,30 @@ pub fn scan_updates_with(on_stage: &mut dyn FnMut(&str)) -> UpdateScan {
     // --with-new-pkgs, comme `auxi osupdate`: sans lui, un kernel-auxinuxos qui
     // tire un nouveau linux-image est « kept back » et n'apparait pas du tout
     // (panne du 2026-10-07: le nouveau noyau n'etait jamais propose).
-    on_stage("Calcul des mises à jour du système (paquets DEB)…");
+    on_stage(t!(
+        "Calcul des mises à jour du système (paquets DEB)…",
+        "Computing system updates (DEB packages)…"
+    ));
     let apt_get_sim = run(apt_get_bin(), &["-s", "upgrade", "--with-new-pkgs"]);
     if apt_get_sim.ok {
         for line in apt_get_sim.stdout.lines() {
             let Some((pkg, rest)) = upgraded_package(line) else { continue };
-            let pkg = pkg.to_string();
             let version = rest
                 .split_once('(')
                 .and_then(|(_, r)| r.split_whitespace().next())
-                .unwrap_or("")
-                .to_string();
+                .unwrap_or("");
+            let old = rest.split_once('[').and_then(|(_, r)| r.split(']').next()).unwrap_or("");
             entries.push(AppEntry {
-                id: pkg.clone(),
-                name: pkg.clone(),
-                summary: "Mise à jour DEB disponible".into(),
-                version,
+                id: pkg.to_string(),
+                name: pkg.to_string(),
+                // Version installee, a cote de la nouvelle.
+                summary: old.to_string(),
+                version: version.to_string(),
                 sources: vec![SOURCE_DEB.into()],
                 default_source: SOURCE_DEB.into(),
-                icon: String::new(),
-                deb_name: Some(pkg),
-                installed_flathub: false,
-                installed_deb: false,
+                deb_name: Some(pkg.to_string()),
+                installed_deb: true,
+                ..Default::default()
             });
         }
     }
@@ -913,6 +1108,38 @@ mod tests {
     }
 
     #[test]
+    fn dates_and_sizes_are_readable() {
+        assert_eq!(iso_date(0), "1970-01-01");
+        assert_eq!(iso_date(1_709_164_800), "2024-02-29");
+        assert_eq!(iso_date(1_796_688_000), "2026-12-08");
+        assert_eq!(format_bytes(0), "");
+        assert_eq!(format_bytes(8_046_370), "8,0 Mo");
+        assert_eq!(format_bytes(134_900_000), "135 Mo");
+        assert_eq!(format_bytes(2_500_000_000), "2,5 Go");
+        assert_eq!(localized_size("108.3\u{a0}MB"), "108,3 Mo");
+        assert_eq!(localized_size("?"), "");
+    }
+
+    #[test]
+    fn a_removal_says_everything_it_takes_away() {
+        let sim = "Reading package lists...\nRemv vlc [3.0.21]\nRemv vlc-plugin-qt [3.0.21] []\nPurg x [1]\n";
+        assert_eq!(removed_packages(sim), vec!["vlc", "vlc-plugin-qt"]);
+        assert!(removal_preview("-oAPT::X=1").is_err());
+        // Sortie reelle d'apt sur la 0.7.0 pour `apt-get -s remove auxinux-shell`.
+        let refused = "E: Error, pkgProblemResolver::Resolve generated breaks\n   1. auxinuxos-release:amd64 is selected for install\n";
+        assert_eq!(refused_removal("auxinux-shell", refused).unwrap().blocked, vec!["auxinux-shell"]);
+        assert_eq!(refused_removal("x", "W: a\nE: Unable to locate package x\n").unwrap_err(), "E: Unable to locate package x");
+    }
+
+    #[test]
+    fn deb_descriptions_are_reflowed() {
+        let show = "Package: vlc\nDescription-fr: lecteur\n VLC lit\n tout.\n .\n Formats:\n  * MPEG\n  * DivX\nHomepage: x\n";
+        assert_eq!(deb_description(show), "VLC lit tout.\n\nFormats:\n* MPEG\n* DivX");
+        assert_eq!(deb_description("Package: x\nDescription: seul\n"), "seul");
+        assert_eq!(deb_description("Package: x\n"), "");
+    }
+
+    #[test]
     fn package_ids_may_carry_an_architecture_but_never_an_option() {
         assert!(is_safe_app_id("org.videolan.VLC"));
         assert!(is_safe_app_id("libstdc++6"));
@@ -946,9 +1173,7 @@ mod tests {
             sources: vec![SOURCE_FLATHUB.into()],
             default_source: SOURCE_FLATHUB.into(),
             icon: String::new(),
-            deb_name: None,
-            installed_flathub: false,
-            installed_deb: false,
+            ..Default::default()
         };
         assert!(flatpak_matches_deb(&card("org.videolan.VLC", "VLC"), "vlc"));
         assert!(flatpak_matches_deb(&card("org.mozilla.firefox", "Firefox"), "firefox"));

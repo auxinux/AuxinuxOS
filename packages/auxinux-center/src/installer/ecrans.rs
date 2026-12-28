@@ -327,6 +327,9 @@ impl App {
         match self.ecran {
             Ecran::Langue => self.liste(k, 2, |a, i| {
                 a.l = if i == 0 { Langue::Fr } else { Langue::En };
+                // Les textes partages avec le centre (applications,
+                // avancement) suivent la meme langue.
+                crate::lang::set(a.l == Langue::En);
                 // Le clavier propose suit la langue; il reste modifiable.
                 a.clavier = if a.l == Langue::Fr { 0 } else { 1 };
                 true
@@ -889,7 +892,7 @@ impl App {
                 if let Some((i, n, _)) = &p.etape {
                     p.fraction = ((*i - 1) as f32 + fraction) / *n as f32;
                 }
-                p.libelle = format!("{} — {} %", traduire(self.l, label), (fraction * 100.0).round() as u32);
+                p.libelle = format!("{} — {} %", label, (fraction * 100.0).round() as u32);
                 p.detail = detail;
             }
             Parsed::Log(t) => {
@@ -1465,16 +1468,6 @@ fn etape_lisible(l: Langue, cle: &str) -> String {
         autre => return autre.to_string(),
     }
     .to_string()
-}
-
-/// Libelles d'avancement de progress.rs, dans la langue choisie.
-fn traduire(l: Langue, libelle: &str) -> &str {
-    match libelle {
-        "Téléchargement" => tr(l, "Téléchargement", "Downloading"),
-        "Application des modifications" => tr(l, "Installation des paquets", "Installing packages"),
-        "Copie des fichiers" => tr(l, "Copie des fichiers", "Copying files"),
-        autre => autre,
-    }
 }
 
 #[cfg(test)]

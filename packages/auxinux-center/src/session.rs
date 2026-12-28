@@ -17,6 +17,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::model::ActionResult;
+use crate::lang::{text, Text};
 use crate::util::run_pkexec;
 
 pub const SESSION_HELPER: &str = "/usr/libexec/auxinux/auxinux-session-helper";
@@ -27,16 +28,19 @@ const SDDM_CONFS: [&str; 2] = [
 ];
 
 /// (identifiant de session, nom affiche, description)
-pub const DESKTOPS: [(&str, &str, &str); 2] = [
+pub const DESKTOPS: [(&str, &str, Text); 2] = [
     (
         "auxinux",
         "AuxiNux Shell",
-        "Bureau léger à l'ergonomie familière (barre des tâches, menu Démarrer). Par défaut.",
+        text(
+            "Bureau léger à l'ergonomie familière (barre des tâches, menu Démarrer). Par défaut.",
+            "Light desktop with a familiar layout (taskbar, Start menu). Default."
+        ),
     ),
     (
         "plasma",
         "KDE Plasma",
-        "Bureau complet et très personnalisable.",
+        text("Bureau complet et très personnalisable.", "Complete and highly customisable desktop."),
     ),
 ];
 
@@ -72,7 +76,7 @@ pub fn label(id: &str) -> &'static str {
         .iter()
         .find(|(i, _, _)| *i == id)
         .map(|(_, l, _)| *l)
-        .unwrap_or("bureau inconnu")
+        .unwrap_or(t!("bureau inconnu", "unknown desktop"))
 }
 
 /// Derniere valeur de DefaultSession= dans les fichiers, lus dans l'ordre de
@@ -118,32 +122,41 @@ pub fn install_plasma(on_line: &mut dyn FnMut(&str)) -> ActionResult {
     crate::progress::privileged(
         &[SESSION_HELPER, "install-plasma"],
         on_line,
-        "KDE Plasma est installé: choisissez-le ci-dessous ou à l'écran de connexion",
+        t!(
+            "KDE Plasma est installé: choisissez-le ci-dessous ou à l'écran de connexion",
+            "KDE Plasma is installed: choose it below or on the login screen"
+        ),
     )
 }
 
 /// Retire KDE Plasma. Le helper remet d'abord AuxiNux Shell comme bureau
 /// ouvert a la connexion, et refuse si une session Plasma est ouverte.
 pub fn remove_plasma(on_line: &mut dyn FnMut(&str)) -> ActionResult {
-    crate::progress::privileged(&[SESSION_HELPER, "remove-plasma"], on_line, "KDE Plasma est retiré")
+    crate::progress::privileged(&[SESSION_HELPER, "remove-plasma"], on_line, t!(
+        "KDE Plasma est retiré",
+        "KDE Plasma has been removed"
+    ))
 }
 
 pub fn set(id: &str) -> ActionResult {
     if !DESKTOPS.iter().any(|(i, _, _)| *i == id) {
-        return ActionResult::err("bureau inconnu");
+        return ActionResult::err(t!("bureau inconnu", "unknown desktop"));
     }
     let out = run_pkexec(&[SESSION_HELPER, id]);
     if out.ok {
-        ActionResult::ok(format!(
-            "{} sera ouvert à la prochaine connexion",
+        ActionResult::ok(tf!(
+            "{} sera ouvert à la prochaine connexion", "{} will open at the next login",
             label(id)
         ))
     } else if out.code == Some(126) || out.stderr.contains("Not authorized") {
-        ActionResult::err(crate::progress::AUTH_REFUSED)
+        ActionResult::err(crate::progress::AUTH_REFUSED.get())
     } else {
         let msg = out.stderr.trim();
         ActionResult::err(if msg.is_empty() {
-            "Le bureau par défaut n'a pas pu être changé.".to_string()
+            t!(
+                "Le bureau par défaut n'a pas pu être changé.",
+                "The default desktop could not be changed."
+            ).to_string()
         } else {
             msg.to_string()
         })

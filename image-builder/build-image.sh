@@ -724,6 +724,10 @@ sudo sync -f "${ROOTFS_DIR}/etc"
 
 echo "==> Cleaning rootfs"
 sudo rm -rf "${ROOTFS_DIR}/var/cache/apt/archives"/*.deb
+# 71 Mo (17 dans l'ISO) qu'apt refait au premier `apt update`. pkgcache.bin, lui,
+# RESTE: sans lui, chaque `apt-cache` d'un utilisateur reconstruit tout en
+# memoire (0,03 s contre 1,2 s a chaque appel, mesure le 2026-12-28).
+sudo rm -f "${ROOTFS_DIR}/var/cache/apt/srcpkgcache.bin"
 # install-auxinux-sources-DEB.sh sauvegarde les sources APT existantes a chaque
 # execution, dans un repertoire horodate. Sur une construction reprise, l'image
 # en accumule plusieurs -- livres a l'utilisateur, qui n'a rien a en faire.
