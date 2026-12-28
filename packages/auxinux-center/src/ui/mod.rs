@@ -22,6 +22,7 @@
 mod apparence;
 mod apps_page;
 mod assistant_page;
+mod details_page;
 mod features_page;
 mod health_page;
 mod kernel_view;
@@ -30,6 +31,7 @@ mod operation;
 mod recovery_page;
 mod settings_page;
 mod sources_page;
+mod store;
 mod updates_page;
 
 use cosmic::app::{Core, Settings, Task};
@@ -41,6 +43,7 @@ use crate::model::{
     SystemReport, SOURCE_DEB, SOURCE_FLATHUB,
 };
 use crate::task::{background, staged};
+use store::{Goodbye, Job, Kind, Picture, Sheet};
 
 pub const APP_ID: &str = "ca.auxinux.Center";
 
@@ -58,6 +61,28 @@ pub enum Ouverture {
     /// Page Applications sur une recherche (`--rechercher TERME`): l'assistant
     /// d'ouverture des .exe y envoie quand on cherche une alternative Linux.
     Recherche(String),
+    /// Page Applications sur la fiche d'une application (`--application ID`).
+    Fiche(String),
+    /// Une page precise (`--page NOM`).
+    Page(Page),
+    /// Applications installees (`--page installees`).
+    Installees,
+}
+
+impl Ouverture {
+    /// Nom donne a `--page`; None s'il n'existe pas.
+    pub fn page(name: &str) -> Option<Ouverture> {
+        Some(Ouverture::Page(match name {
+            "installees" => return Some(Ouverture::Installees),
+            "applications" => Page::Apps,
+            "maj" => Page::Updates,
+            "sante" => Page::Health,
+            "restauration" => Page::Recovery,
+            "sources" => Page::Sources,
+            "reglages" => Page::Settings,
+            _ => return None,
+        }))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +98,6 @@ pub enum Page {
     Assistant,
 }
 
-/// Position de l'Assistant dans la barre laterale (voir la liste dans `init`).
-const ASSISTANT_POSITION: u16 = 7;
-
 /// Contenu actuellement affiche dans la page Applications.
 ///
 /// Sans cette memoire, la page ne pouvait pas etre rechargee apres une
@@ -84,6 +106,7 @@ const ASSISTANT_POSITION: u16 = 7;
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppsView {
     Featured,
+    Category(crate::catalog::Category),
     Installed,
     Search(String),
     /// Noyaux AuxiNux (voir kernel_view.rs).
@@ -121,6 +144,11 @@ pub enum Message {
     // Applications
     SearchInput(String),
     SearchSubmit,
+    SearchClear,
+    /// Recherche pendant la frappe, apres une courte pause.
+    QuickSearch(u64, String),
+    /// Resultats pendant la frappe (numero de chargement, terme, fiches).
+    QuickResults(u64, String, Vec<AppEntry>),
     /// Etape en cours d'un chargement de la page (numero de chargement,
     /// libelle). Le numero ecarte les nouvelles d'une recherche depassee.
     AppsStage(u64, String),
@@ -129,8 +157,34 @@ pub enum Message {
     ShowFeatured,
     /// Source affichee par la page Applications (index dans APPS_SOURCES).
     AppsSource(usize),
-    Install(usize),
-    Remove(usize),
+    ShowCategory(crate::catalog::Category),
+    ShowMore,
+    CatalogReady(bool),
+    DownloadCatalog,
+    /// Installer, desinstaller ou mettre a jour une application.
+    Do(Kind, crate::model::Target),
+    OpenApp(crate::model::Target),
+
+    // Fiche d'une application
+    OpenSheet(Box<AppEntry>, String),
+    /// Fiche demandee au lancement; None si l'application est inconnue.
+    Found(Option<AppEntry>),
+    CloseSheet,
+    SheetSource(String),
+    SheetEnglish(bool),
+    SheetDetails(String, String, Box<crate::apps::AppDetails>),
+    /// La meme application, son etat d'installation relu.
+    SheetState(Box<AppEntry>),
+    Shot(usize),
+    /// (adresse, fichier local)
+    ShotLoaded(String, Option<std::path::PathBuf>),
+
+    // Desinstallation
+    AskRemove(crate::model::Target),
+    RemovePreview(String, Result<crate::apps::Removal, String>),
+    RemoveData(bool),
+    ConfirmRemove,
+    CancelRemove,
 
     // Noyaux (vue Noyau de la page Applications)
     ShowPermissions,
@@ -150,7 +204,6 @@ pub enum Message {
     KernelDevSource(bool),
 
     // Mises a jour
-    RefreshUpdates,
     RefreshIndexes,
     UpdatesStage(u64, String),
     /// Liste, et ce qui n'a pas pu etre verifie (None: tout a abouti).
@@ -160,7 +213,10 @@ pub enum Message {
     UpgradeAll,
     /// Nouvelle version d'AuxiNux OS (`auxi os upgrade`, avec instantane).
     UpgradeOs,
-    UpdateOne(usize),
+    /// Toutes les applications Flatpak, l'une apres l'autre.
+    UpdateApps,
+    ToggleSystemUpdates,
+    ToggleNotes(String),
 
     // Sante
     RefreshHealth,
@@ -236,6 +292,8 @@ pub enum Message {
     OpLine(String),
     OpFinished(ActionResult),
     ToggleLog,
+    /// Abandonne les actions en attente; celle qui tourne continue.
+    ClearQueue,
     CopyLog,
     DismissOperation,
 
@@ -262,6 +320,20 @@ pub struct App {
     /// Source choisie dans la liste deroulante (Flathub ou DEB). Sans
     /// effet tant que l'installation DEB n'est pas activee.
     apps_source: String,
+    /// Vignettes affichees (« Afficher plus »).
+    apps_shown: usize,
+    /// Le catalogue de Flathub est sur la machine.
+    catalog_ready: bool,
+    /// « Applications Windows » d'AuxiNux Shell est installe.
+    windows_apps: bool,
+    /// Vue dont `apps` porte la liste.
+    apps_of: Option<AppsView>,
+    sheet: Option<Sheet>,
+    goodbye: Option<Goodbye>,
+    /// Action en cours et actions en attente. Une seule tourne a la fois
+    /// (verrou de dpkg); les autres suivent, dans l'ordre des clics.
+    job: Option<Job>,
+    queue: std::collections::VecDeque<Job>,
 
     // Noyaux
     kernel: Loading<Result<crate::kernel::KernelState, String>>,
@@ -274,6 +346,10 @@ pub struct App {
     /// « a jour » (audit du 2026-12-18).
     pub(crate) updates_warning: Option<String>,
     updates_stage: String,
+    /// Detail des paquets du systeme deplie.
+    updates_open: bool,
+    /// Applications dont les nouveautes sont depliees.
+    notes_open: std::collections::HashSet<String>,
     updates_generation: u64,
     os_version: String,
     /// Nouvelle version d'AuxiNux OS, annoncee en tete de la page Mises a jour.
@@ -332,6 +408,9 @@ pub struct App {
     /// Session AuxiNux: empreinte des kdeglobals lus, pour suivre un
     /// changement de theme du shell (None hors de cette session).
     apparence: Option<Vec<Option<std::time::SystemTime>>>,
+    /// Session AuxiNux Shell, dont les Parametres couvrent deja certaines
+    /// pages: elles ne sont montrees que sous un autre bureau (Plasma...).
+    pub(crate) in_shell: bool,
     /// Police du shell, reposee a chaque affichage (voir view()).
     police: Option<String>,
 }
@@ -358,6 +437,81 @@ impl App {
         } else {
             app.default_source.clone()
         }
+    }
+
+    /// Libelle du bouton d'une application deja visee par une action.
+    pub fn job_state(&self, target: &crate::model::Target) -> Option<&'static str> {
+        let same = |t: &crate::model::Target| t.id == target.id && t.source == target.source;
+        if self.op_running() {
+            if let Some(job) = self.job.as_ref().filter(|j| same(&j.target)) {
+                return Some(match job.kind {
+                    Kind::Install => t!("Installation…", "Installing…"),
+                    Kind::Remove { .. } => t!("Désinstallation…", "Uninstalling…"),
+                    Kind::Update => t!("Mise à jour…", "Updating…"),
+                });
+            }
+        }
+        self.queue.iter().any(|j| same(&j.target)).then_some(t!("En attente…", "Waiting…"))
+    }
+
+    pub fn has_update(&self, target: &crate::model::Target) -> bool {
+        self.updates.ready().is_some_and(|l| {
+            l.iter().any(|e| e.default_source == target.source && e.id_for(&target.source) == target.id)
+        })
+    }
+
+    /// Lance une action, ou la met en attente derriere celle qui tourne.
+    fn submit(&mut self, job: Job) -> Task<Message> {
+        if self.job_state(&job.target).is_some() {
+            return Task::none();
+        }
+        if self.op_running() {
+            self.queue.push_back(job);
+            return Task::none();
+        }
+        self.job = Some(job.clone());
+        self.launch(job.title(), move |on_line| job.run(on_line))
+    }
+
+    /// Fiche: tailles et capture affichee, demandees en arriere-plan.
+    fn load_sheet(&mut self) -> Task<Message> {
+        let Some(sheet) = &self.sheet else { return Task::none() };
+        let target = sheet.target();
+        let details = background(
+            move || {
+                let d = crate::apps::complete_details(&target.id, &target.source);
+                (target, d)
+            },
+            |(t, d)| Message::SheetDetails(t.id, t.source, Box::new(d)),
+        );
+        Task::batch(vec![details, self.load_shot()])
+    }
+
+    fn load_shot(&self) -> Task<Message> {
+        match self.sheet.as_ref().and_then(Sheet::missing_shot) {
+            Some((_, url)) => background(
+                move || {
+                    let file = crate::shots::fetch(&url);
+                    (url, file)
+                },
+                |(url, file)| Message::ShotLoaded(url, file),
+            ),
+            None => Task::none(),
+        }
+    }
+
+    /// Relit l'etat d'installation de la fiche ouverte: elle vient d'une
+    /// liste, et une action a pu changer cet etat depuis.
+    fn refresh_sheet(&self) -> Task<Message> {
+        let Some(sheet) = &self.sheet else { return Task::none() };
+        let mut entry = Box::new(sheet.entry.clone());
+        background(
+            move || {
+                crate::apps::refresh_installed(&mut entry);
+                entry
+            },
+            Message::SheetState,
+        )
     }
 
     fn start(&mut self) {
@@ -401,7 +555,13 @@ impl App {
         if self.apps_view == AppsView::Permissions {
             return self.load_permissions();
         }
-        self.apps = Loading::Busy;
+        // Une liste deja affichee le reste pendant sa relecture: la page ne
+        // retombe pas sur la barre d'attente apres chaque installation.
+        if self.apps.ready().is_none() || self.apps_of.as_ref() != Some(&self.apps_view) {
+            self.apps = Loading::Busy;
+            self.apps_shown = apps_page::PAGE;
+        }
+        self.apps_of = Some(self.apps_view.clone());
         self.apps_stage.clear();
         self.apps_generation += 1;
         let generation = self.apps_generation;
@@ -410,6 +570,9 @@ impl App {
         let done = move |list| Message::AppsLoaded(generation, list);
         match self.apps_view.clone() {
             AppsView::Featured => staged(crate::apps::featured_with, stage, done),
+            AppsView::Category(c) => {
+                staged(move |on_stage| crate::apps::category_with(c, on_stage), stage, done)
+            }
             AppsView::Installed => staged(crate::apps::list_installed_with, stage, done),
             AppsView::Search(q) => {
                 staged(move |on_stage| crate::apps::search_with(&q, on_stage), stage, done)
@@ -537,6 +700,7 @@ impl Application for App {
             core.window.show_headerbar = false;
             core.window.sharp_corners = true;
         }
+        let in_shell = crate::apparence::parametres_du_shell();
         let mut nav = nav_bar::Model::default();
         for (title, icon, page) in [
             // Le second nom de chaque ligne est celui que porte Breeze, qui
@@ -544,15 +708,31 @@ impl Application for App {
             // s'agir d'une icone MONOCHROME: une icone en couleur est teintee
             // d'un bloc et s'affiche en carre plein (« applications-all »,
             // constate en VM).
-            ("Applications", ["system-software-install-symbolic", "view-app-grid-symbolic"], Page::Apps),
-            ("Mises à jour", ["software-update-available-symbolic", "update-none"], Page::Updates),
-            ("Santé du système", ["utilities-system-monitor-symbolic", "speedometer"], Page::Health),
-            ("Restauration", ["document-revert-symbolic", "edit-undo"], Page::Recovery),
-            ("Sources", ["application-x-addon-symbolic", "repository"], Page::Sources),
-            ("Fonctionnalités AuxiNux", ["starred-symbolic", "rating"], Page::Features),
-            ("Réglages", ["preferences-system-symbolic", "configure"], Page::Settings),
-            ("Assistant", ["tools-wizard-symbolic", "tools-wizard"], Page::Assistant),
+            (t!(
+                "Applications",
+                "Applications"
+            ), ["system-software-install-symbolic", "view-app-grid-symbolic"], Page::Apps),
+            (t!(
+                "Mises à jour",
+                "Updates"
+            ), ["software-update-available-symbolic", "update-none"], Page::Updates),
+            (t!(
+                "Santé du système",
+                "System health"
+            ), ["utilities-system-monitor-symbolic", "speedometer"], Page::Health),
+            (t!("Restauration", "Restore"), ["document-revert-symbolic", "edit-undo"], Page::Recovery),
+            (t!("Sources", "Sources"), ["application-x-addon-symbolic", "repository"], Page::Sources),
+            (t!(
+                "Fonctionnalités AuxiNux",
+                "AuxiNux features"
+            ), ["starred-symbolic", "rating"], Page::Features),
+            (t!("Réglages", "Settings"), ["preferences-system-symbolic", "configure"], Page::Settings),
         ] {
+            // Lecteurs virtuels et activation: deja dans les Parametres du
+            // Shell (demande d'aporler, 2026-12-28).
+            if page == Page::Features && in_shell {
+                continue;
+            }
             nav.insert()
                 .text(title)
                 .icon(self::icon(icon[0], &icon[1..]))
@@ -570,12 +750,22 @@ impl Application for App {
             apps_stage: String::new(),
             apps_generation: 0,
             apps_source: SOURCE_FLATHUB.to_string(),
+            apps_shown: apps_page::PAGE,
+            catalog_ready: true,
+            windows_apps: crate::features::windows_apps_available(),
+            apps_of: None,
+            sheet: None,
+            goodbye: None,
+            job: None,
+            queue: Default::default(),
             kernel: Loading::Idle,
             permissions: Loading::Idle,
             pending_kernel_remove: None,
             updates: Loading::Idle,
             updates_warning: None,
             updates_stage: String::new(),
+            updates_open: false,
+            notes_open: Default::default(),
             updates_generation: 0,
             os_version: crate::updates::os_version(),
             os_update: None,
@@ -607,13 +797,14 @@ impl Application for App {
             busy: 0,
             apparence: apparence_suivie
                 .then(|| crate::apparence::empreinte(&crate::apparence::fichiers())),
+            in_shell,
             police: apparence_lue.and_then(|a| a.police),
         };
 
         let task = match ouverture {
             Ouverture::Assistant => {
                 app.page = Page::Assistant;
-                app.nav.activate_position(ASSISTANT_POSITION);
+                deselect(&mut app.nav);
                 Task::none()
             }
             Ouverture::Recherche(terme) => {
@@ -621,13 +812,49 @@ impl Application for App {
                 app.update(Message::SearchSubmit)
             }
             Ouverture::Accueil => app.load_apps_featured(),
+            Ouverture::Installees => app.update(Message::ShowInstalled),
+            Ouverture::Fiche(id) => {
+                let list = app.load_apps_featured();
+                let sheet = background(move || crate::apps::entry(&id), Message::Found);
+                Task::batch(vec![list, sheet])
+            }
+            Ouverture::Page(page) => {
+                let id = app.nav.iter().find(|id| app.nav.data::<Page>(*id) == Some(&page));
+                if let Some(id) = id {
+                    app.nav.activate(id);
+                }
+                app.update(Message::Page(page))
+            }
         };
-        let title = app.set_window_title(format!("Centre de contrôle — {}", app.os_version));
-        (app, Task::batch(vec![task, title]))
+        let title = app.set_window_title(tf!(
+            "Centre de contrôle — {}",
+            "Control center — {}",
+            app.os_version
+        ));
+        // Menage des vieilles captures, puis: le catalogue est-il la?
+        let ready = background(
+            || {
+                crate::shots::clean();
+                crate::apps::catalog_ready()
+            },
+            Message::CatalogReady,
+        );
+        (app, Task::batch(vec![task, title, ready]))
     }
 
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         Some(&self.nav)
+    }
+
+    fn dialog(&self) -> Option<Element<'_, Self::Message>> {
+        self.goodbye.as_ref().map(details_page::goodbye)
+    }
+
+    fn on_escape(&mut self) -> Task<Self::Message> {
+        if self.goodbye.take().is_none() {
+            self.sheet = None;
+        }
+        Task::none()
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Self::Message> {
@@ -655,6 +882,7 @@ impl Application for App {
             Message::Page(page) => {
                 self.page = page;
                 self.toast = None;
+                self.sheet = None;
                 // Chargement paresseux: une section n'est interrogee qu'a sa
                 // premiere ouverture. Tout charger au demarrage rendrait le
                 // lancement aussi lent que l'operation la plus lente.
@@ -695,25 +923,102 @@ impl Application for App {
             // --- Applications ---
             Message::SearchInput(q) => {
                 self.query = q;
+                // Installees: la vue filtre d'elle-meme.
+                if self.apps_view == AppsView::Installed {
+                    return Task::none();
+                }
+                let term = self.query.trim().to_string();
+                if term.chars().count() < 2 {
+                    // Champ vide: retour a la selection.
+                    return if term.is_empty() && matches!(self.apps_view, AppsView::Search(_)) {
+                        self.load_apps_featured()
+                    } else {
+                        Task::none()
+                    };
+                }
+                // Une recherche complete depassee ne doit pas revenir ecraser
+                // celle-ci.
+                self.apps_generation += 1;
+                let generation = self.apps_generation;
+                // Une courte pause avant de chercher: seule la derniere lettre
+                // d'un mot tape d'une traite lance une recherche.
+                cosmic::task::future(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                    Message::QuickSearch(generation, term)
+                })
+            }
+            Message::QuickSearch(generation, term) => {
+                if generation != self.apps_generation {
+                    return Task::none();
+                }
+                background(
+                    move || {
+                        let list = crate::apps::quick_search(&term);
+                        (term, list)
+                    },
+                    move |(term, list)| Message::QuickResults(generation, term, list),
+                )
+            }
+            Message::QuickResults(generation, term, list) => {
+                // Rien au catalogue: Entree cherche aussi dans tous les paquets.
+                if generation == self.apps_generation {
+                    self.apps_view = AppsView::Search(term);
+                    self.apps_of = Some(self.apps_view.clone());
+                    self.apps_shown = apps_page::PAGE;
+                    self.apps = Loading::Ready(list);
+                }
                 Task::none()
             }
+            Message::SearchClear => {
+                self.query.clear();
+                if self.apps_view == AppsView::Installed {
+                    Task::none()
+                } else {
+                    self.load_apps_featured()
+                }
+            }
             Message::SearchSubmit => {
+                if self.apps_view == AppsView::Installed {
+                    return Task::none();
+                }
                 let q = self.query.trim().to_string();
-                if q.len() < 2 {
+                if q.chars().count() < 2 {
                     return self.load_apps_featured();
                 }
                 self.apps_view = AppsView::Search(q);
+                // La liste trouvee pendant la frappe reste affichee pendant la
+                // recherche complete; vide, elle cede la place a l'attente.
+                if self.apps.ready().is_some_and(Vec::is_empty) {
+                    self.apps = Loading::Busy;
+                }
                 self.reload_apps()
             }
             Message::ShowFeatured => {
                 self.query.clear();
                 self.load_apps_featured()
             }
+            Message::ShowCategory(category) => {
+                self.query.clear();
+                self.apps_view = AppsView::Category(category);
+                self.reload_apps()
+            }
             Message::ShowInstalled => {
                 self.query.clear();
                 self.apps_view = AppsView::Installed;
                 self.reload_apps()
             }
+            Message::ShowMore => {
+                self.apps_shown += apps_page::PAGE;
+                Task::none()
+            }
+            Message::CatalogReady(ready) => {
+                self.catalog_ready = ready;
+                Task::none()
+            }
+            Message::DownloadCatalog => self.launch(
+                t!("Téléchargement du catalogue", "Downloading the catalogue").into(),
+                crate::apps::download_catalog,
+            ),
             Message::AppsStage(generation, label) => {
                 if generation == self.apps_generation {
                     self.apps_stage = label;
@@ -725,7 +1030,8 @@ impl Application for App {
                 if generation == self.apps_generation {
                     self.apps = Loading::Ready(list);
                 }
-                Task::none()
+                // Une recherche ou un rayon a pu telecharger le catalogue.
+                background(crate::apps::catalog_ready, Message::CatalogReady)
             }
             Message::AppsSource(index) => {
                 if let Some(source) = APPS_SOURCES.get(index) {
@@ -733,30 +1039,115 @@ impl Application for App {
                 }
                 Task::none()
             }
-            Message::Install(index) => match self.apps.ready().and_then(|l| l.get(index)) {
-                Some(app) => {
-                    let source = self.source_for(app);
-                    // id_for: c'est ici que le nom de paquet DEB remplace
-                    // l'app-id Flatpak. Passer `app.id` installerait le mauvais
-                    // paquet.
-                    let id = app.id_for(&source).to_string();
-                    let title = format!("Installation de {}", app.name);
-                    self.launch(title, move |on_line| {
-                        crate::apps::install(&id, &source, on_line)
-                    })
+            Message::Do(kind, target) => self.submit(Job { kind, target }),
+            Message::OpenApp(target) => {
+                let r = crate::apps::open(&target);
+                self.toast = (!r.ok).then_some(r);
+                Task::none()
+            }
+
+            // --- Fiche ---
+            Message::OpenSheet(entry, source) => {
+                self.sheet = Some(Sheet::new(*entry, source));
+                self.load_sheet()
+            }
+            Message::Found(entry) => match entry {
+                Some(entry) => {
+                    let source = entry.default_source.clone();
+                    self.update(Message::OpenSheet(Box::new(entry), source))
                 }
-                None => Task::none(),
+                None => {
+                    self.toast = Some(ActionResult::err(t!(
+                        "Cette application n'est pas dans le catalogue.",
+                        "This application is not in the catalogue."
+                    )));
+                    Task::none()
+                }
             },
-            Message::Remove(index) => match self.apps.ready().and_then(|l| l.get(index)) {
-                Some(app) => {
-                    let source = self.source_for(app);
-                    let id = app.id_for(&source).to_string();
-                    let title = format!("Désinstallation de {}", app.name);
-                    self.launch(title, move |on_line| {
-                        crate::apps::remove(&id, &source, on_line)
-                    })
+            Message::CloseSheet => {
+                self.sheet = None;
+                Task::none()
+            }
+            Message::SheetSource(source) => {
+                if let Some(old) = self.sheet.take() {
+                    self.sheet = Some(Sheet { english: old.english, ..Sheet::new(old.entry, source) });
                 }
-                None => Task::none(),
+                self.load_sheet()
+            }
+            Message::SheetEnglish(english) => {
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.english = english;
+                }
+                Task::none()
+            }
+            Message::SheetDetails(id, source, details) => {
+                if let Some(sheet) = self.sheet.as_mut() {
+                    let target = sheet.target();
+                    if target.id == id && target.source == source {
+                        sheet.details = *details;
+                        sheet.complete = true;
+                    }
+                }
+                Task::none()
+            }
+            Message::SheetState(entry) => {
+                if let Some(sheet) = self.sheet.as_mut().filter(|s| s.entry.id == entry.id) {
+                    sheet.entry = *entry;
+                }
+                Task::none()
+            }
+            Message::Shot(index) => {
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.shot = index.min(sheet.pictures.len().saturating_sub(1));
+                }
+                self.load_shot()
+            }
+            Message::ShotLoaded(url, file) => {
+                if let Some(sheet) = &mut self.sheet {
+                    if let Some(i) = sheet.details.shots.iter().position(|s| s.url == url) {
+                        sheet.pictures[i] = file.map_or(Picture::Failed, Picture::Ready);
+                    }
+                }
+                Task::none()
+            }
+
+            // --- Desinstallation ---
+            Message::AskRemove(target) => {
+                let deb = (target.source == SOURCE_DEB).then(|| target.id.clone());
+                self.goodbye = Some(Goodbye::new(target));
+                match deb {
+                    Some(id) => background(
+                        move || {
+                            let preview = crate::apps::removal_preview(&id);
+                            (id, preview)
+                        },
+                        |(id, preview)| Message::RemovePreview(id, preview),
+                    ),
+                    None => Task::none(),
+                }
+            }
+            Message::RemovePreview(id, preview) => {
+                if let Some(ask) = self.goodbye.as_mut().filter(|a| a.target.id == id) {
+                    ask.preview = Loading::Ready(preview);
+                }
+                Task::none()
+            }
+            Message::RemoveData(on) => {
+                if let Some(ask) = &mut self.goodbye {
+                    ask.delete_data = on;
+                }
+                Task::none()
+            }
+            Message::CancelRemove => {
+                self.goodbye = None;
+                Task::none()
+            }
+            Message::ConfirmRemove => match self.goodbye.take() {
+                Some(ask) if ask.allowed() => {
+                    let kind = Kind::Remove { delete_data: ask.delete_data };
+                    self.submit(Job { kind, target: ask.target })
+                }
+                _ => Task::none(),
             },
 
             // --- Permissions Flatpak ---
@@ -793,18 +1184,24 @@ impl Application for App {
                 Task::none()
             }
             Message::KernelInstall(version) => {
-                self.launch(format!("Installation du noyau {version}"), move |on_line| {
+                self.launch(tf!(
+                    "Installation du noyau {version}",
+                    "Installing kernel {version}"
+                ), move |on_line| {
                     crate::kernel::install(&version, on_line)
                 })
             }
             Message::KernelUpdate => {
-                self.launch("Mise à jour des noyaux".into(), crate::kernel::update)
+                self.launch(t!(
+                    "Mise à jour des noyaux",
+                    "Updating kernels"
+                ).into(), crate::kernel::update)
             }
             Message::KernelActivate(version) => {
                 let title = if version == "latest" {
-                    "Retour au noyau le plus récent".to_string()
+                    t!("Retour au noyau le plus récent", "Going back to the latest kernel").to_string()
                 } else {
-                    format!("Activation du noyau {version}")
+                    tf!("Activation du noyau {version}", "Activating kernel {version}")
                 };
                 self.launch(title, move |on_line| crate::kernel::activate(&version, on_line))
             }
@@ -815,27 +1212,29 @@ impl Application for App {
             }
             Message::KernelRemove(version) => {
                 self.pending_kernel_remove = None;
-                self.launch(format!("Désinstallation du noyau {version}"), move |on_line| {
+                self.launch(tf!(
+                    "Désinstallation du noyau {version}",
+                    "Uninstalling kernel {version}"
+                ), move |on_line| {
                     crate::kernel::remove(&version, on_line)
                 })
             }
             Message::KernelDevSource(enabled) => self.launch(
                 if enabled {
-                    "Activation des noyaux en essai".into()
+                    t!("Activation des noyaux en essai", "Enabling test kernels").into()
                 } else {
-                    "Désactivation des noyaux en essai".into()
+                    t!("Désactivation des noyaux en essai", "Disabling test kernels").into()
                 },
                 move |on_line| crate::kernel::set_dev_source(enabled, on_line),
             ),
 
             // --- Mises a jour ---
-            Message::RefreshUpdates => self.load_updates(),
             Message::RefreshIndexes => {
                 // Rafraichir les index AVANT de lister les mises a jour: sans
                 // cela, l'utilisateur qui vient d'activer un depot ne voit rien
                 // de nouveau et croit le depot cassé.
                 self.launch(
-                    "Actualisation des listes de paquets".into(),
+                    t!("Recherche des mises à jour", "Checking for updates").into(),
                     crate::updates::refresh_indexes,
                 )
             }
@@ -859,23 +1258,36 @@ impl Application for App {
                 Task::none()
             }
             Message::UpgradeAll => {
-                self.launch("Mise à jour du système".into(), crate::updates::upgrade_all)
+                self.launch(t!(
+                    "Mise à jour du système",
+                    "Updating the system"
+                ).into(), crate::updates::upgrade_all)
             }
             Message::UpgradeOs => self.launch(
-                "Mise à jour d'AuxiNux OS".into(),
+                t!("Mise à jour d'AuxiNux OS", "Updating AuxiNux OS").into(),
                 crate::updates::upgrade_os,
             ),
-            Message::UpdateOne(index) => match self.updates.ready().and_then(|l| l.get(index)) {
-                Some(app) => {
-                    let source = app.default_source.clone();
-                    let id = app.id_for(&source).to_string();
-                    let title = format!("Mise à jour de {}", app.name);
-                    self.launch(title, move |on_line| {
-                        crate::apps::update_app(&id, &source, on_line)
-                    })
+            Message::UpdateApps => {
+                let jobs: Vec<Job> = self
+                    .updates
+                    .ready()
+                    .into_iter()
+                    .flatten()
+                    .filter(|e| e.default_source == SOURCE_FLATHUB)
+                    .map(|e| Job { kind: Kind::Update, target: e.target(SOURCE_FLATHUB) })
+                    .collect();
+                Task::batch(jobs.into_iter().map(|j| self.submit(j)).collect::<Vec<_>>())
+            }
+            Message::ToggleSystemUpdates => {
+                self.updates_open = !self.updates_open;
+                Task::none()
+            }
+            Message::ToggleNotes(id) => {
+                if !self.notes_open.remove(&id) {
+                    self.notes_open.insert(id);
                 }
-                None => Task::none(),
-            },
+                Task::none()
+            }
 
             // --- Sante ---
             Message::RefreshHealth => self.load_health(),
@@ -891,7 +1303,10 @@ impl Application for App {
                 Task::none()
             }
             Message::RepairSystem => {
-                self.launch("Réparation d'AuxiNux OS".into(), crate::health::repair)
+                self.launch(t!(
+                    "Réparation d'AuxiNux OS",
+                    "Repairing AuxiNux OS"
+                ).into(), crate::health::repair)
             }
             Message::SystemLoaded(report) => {
                 self.finish();
@@ -912,7 +1327,7 @@ impl Application for App {
             }
             Message::CreateSnapshot => {
                 let desc = if self.snapshot_description.trim().is_empty() {
-                    "Instantané manuel".to_string()
+                    t!("Instantané manuel", "Manual snapshot").to_string()
                 } else {
                     self.snapshot_description.trim().to_string()
                 };
@@ -1000,7 +1415,11 @@ impl Application for App {
                 let key = self.custom_key_url.trim().to_string();
                 if name.is_empty() || body.trim().is_empty() {
                     self.toast = Some(ActionResult::err(
-                        "Renseignez au moins un nom et un corps deb822 (Types:, URIs:, Suites:…).",
+                        t!(
+                            "Renseignez au moins un nom et un corps deb822 (Types:, URIs:, \
+                             Suites:…).",
+                            "Enter at least a name and a deb822 body (Types:, URIs:, Suites:…)."
+                        ),
                     ));
                     return Task::none();
                 }
@@ -1034,10 +1453,16 @@ impl Application for App {
                 background(move || crate::session::set(&id), Message::Done)
             }
             Message::InstallPlasma => {
-                self.launch("Installation de KDE Plasma".into(), crate::session::install_plasma)
+                self.launch(t!(
+                    "Installation de KDE Plasma",
+                    "Installing KDE Plasma"
+                ).into(), crate::session::install_plasma)
             }
             Message::RemovePlasma => {
-                self.launch("Retrait de KDE Plasma".into(), crate::session::remove_plasma)
+                self.launch(t!(
+                    "Retrait de KDE Plasma",
+                    "Removing KDE Plasma"
+                ).into(), crate::session::remove_plasma)
             }
             // --- Fonctionnalites AuxiNux ---
             Message::RefreshFeatures => self.load_features(),
@@ -1089,7 +1514,7 @@ impl Application for App {
                 self.selection = crate::assistant::Selection::default();
                 self.assistant_bilan = None;
                 self.page = Page::Assistant;
-                self.nav.activate_position(ASSISTANT_POSITION);
+                deselect(&mut self.nav);
                 Task::none()
             }
             Message::AssistantNext => {
@@ -1108,8 +1533,12 @@ impl Application for App {
                 // Le changement de page efface le bandeau: on le pose apres.
                 let task = self.update(Message::Page(Page::Apps));
                 self.toast = Some(ActionResult::ok(
-                    "Assistant passé. Vous pouvez le relancer à tout moment: \
-                     Réglages, « Relancer l'assistant ».",
+                    t!(
+                        "Assistant passé. Vous pouvez le relancer à tout moment: Réglages, « \
+                         Relancer l'assistant ».",
+                        "Assistant skipped. You can run it again at any time: Settings, “Run the \
+                         assistant again”."
+                    ),
                 ));
                 task
             }
@@ -1144,7 +1573,10 @@ impl Application for App {
                 let selection = self.selection.clone();
                 self.assistant_installing = true;
                 self.assistant_bilan = None;
-                self.launch("Installation de vos applications".into(), move |on_line| {
+                self.launch(t!(
+                    "Installation de vos applications",
+                    "Installing your applications"
+                ).into(), move |on_line| {
                     crate::assistant::apply(&selection, on_line)
                 })
             }
@@ -1164,6 +1596,24 @@ impl Application for App {
                 Task::none()
             }
             Message::OpFinished(result) => {
+                self.job = None;
+                let sheet = self.refresh_sheet();
+                // Action suivante. Un echec est dit dans le bandeau: le panneau
+                // passe a la suivante, son message y serait perdu.
+                if let Some(next) = self.queue.pop_front() {
+                    let failed = (!result.ok).then(|| {
+                        let title = self.operation.as_ref().map(|o| o.title.clone()).unwrap_or_default();
+                        ActionResult::err(tf!(
+                            "{title} — échec: {}",
+                            "{title} — failed: {}",
+                            result.message
+                        ))
+                    });
+                    self.operation = None;
+                    let task = self.submit(next);
+                    self.toast = failed;
+                    return Task::batch(vec![sheet, task]);
+                }
                 // Fin de l'installation de l'assistant: on passe a la page
                 // finale, qui dit ce qui est installe et ce qui a echoue, au
                 // lieu de laisser le recapitulatif et son bouton « Installer ».
@@ -1210,12 +1660,18 @@ impl Application for App {
                 // « Bureau » doit montrer l'etat reel.
                 self.desktop = crate::session::state();
                 if let Some(version) = crate::updates::center_updated() {
-                    self.toast = Some(ActionResult::ok(format!(
-                        "AuxiNux OS Center a été mis à jour (version {version}). \
-                         Fermez-le et rouvrez-le pour utiliser la nouvelle version."
+                    self.toast = Some(ActionResult::ok(tf!(
+                        "AuxiNux OS Center a été mis à jour (version {version}). Fermez-le et \
+                         rouvrez-le pour utiliser la nouvelle version.",
+                        "AuxiNux OS Center has been updated (version {version}). Close it and \
+                         open it again to use the new version."
                     )));
                 }
-                self.reload_current_page()
+                Task::batch(vec![sheet, self.reload_current_page()])
+            }
+            Message::ClearQueue => {
+                self.queue.clear();
+                Task::none()
             }
             Message::ToggleLog => {
                 if let Some(op) = self.operation.as_mut() {
@@ -1257,9 +1713,13 @@ impl Application for App {
             Message::TaskPanicked => {
                 self.finish();
                 self.toast = Some(ActionResult::err(
-                    "L'opération s'est interrompue de façon inattendue. \
-                     Réessayez; si le problème persiste, lancez la même action \
-                     dans un terminal avec « auxi » pour voir le message complet.",
+                    t!(
+                        "L'opération s'est interrompue de façon inattendue. Réessayez; si le \
+                         problème persiste, lancez la même action dans un terminal avec « auxi » \
+                         pour voir le message complet.",
+                        "The operation stopped unexpectedly. Try again; if the problem persists, \
+                         run the same action in a terminal with “auxi” to see the full message."
+                    ),
                 ));
                 Task::none()
             }
@@ -1304,7 +1764,7 @@ impl Application for App {
         // Reste affichee d'une page a l'autre: on peut naviguer pendant une
         // mise a jour, et en retrouver le resultat ensuite.
         if let Some(op) = &self.operation {
-            column = column.push(operation::view(op));
+            column = column.push(operation::view(op, &self.queue));
         }
 
         if let Some(toast) = &self.toast {
@@ -1343,7 +1803,7 @@ pub mod widgets {
                 .push(icon.size(16))
                 .push(widget::text::body(result.message.clone()).width(iced::Length::Fill))
                 .push(
-                    widget::button::text("Fermer")
+                    widget::button::text(t!("Fermer", "Close"))
                         .on_press(Message::DismissToast),
                 ),
         )
@@ -1387,9 +1847,9 @@ pub mod widgets {
                 .align_y(iced::Alignment::Center)
                 .push(super::icon("content-loading-symbolic", &["process-working-symbolic"]).size(16))
                 .push(widget::text::caption(if count > 1 {
-                    format!("{count} opérations en cours…")
+                    tf!("{count} opérations en cours…", "{count} operations in progress…")
                 } else {
-                    "Opération en cours…".to_string()
+                    t!("Opération en cours…", "Operation in progress…").to_string()
                 })),
         )
         .class(apparence::carte())
@@ -1408,7 +1868,7 @@ pub mod widgets {
     /// ne l'a pas encore annoncee: la page ne saute pas a la premiere etape.
     pub fn stage_or_start(stage: &str) -> &str {
         if stage.is_empty() {
-            "Démarrage…"
+            t!("Démarrage…", "Starting…")
         } else {
             stage
         }
@@ -1432,7 +1892,10 @@ pub mod widgets {
             col = col.push(widget::text::caption(detail));
         }
         widget::container(col.push(widget::text::caption(
-            "Vous pouvez continuer à naviguer pendant l'opération.",
+            t!(
+                "Vous pouvez continuer à naviguer pendant l'opération.",
+                "You can keep browsing during the operation."
+            ),
         )))
         .center_x(iced::Length::Fill)
         .padding(40)
@@ -1455,11 +1918,19 @@ pub mod widgets {
 
     pub fn source_label(source: &str) -> &'static str {
         match source {
-            SOURCE_DEB => "AuxiNux (DEB)",
+            SOURCE_DEB => "DEB",
             SOURCE_FLATHUB => "Flathub",
-            _ => "Autre",
+            _ => t!("Autre", "Other"),
         }
     }
+}
+
+/// Aucune entree de la barre laterale active: l'assistant n'y est plus.
+/// `Model::deactivate()` de libcosmic ne fait rien (il vise l'identifiant nul
+/// au lieu de l'entree active).
+fn deselect(nav: &mut nav_bar::Model) {
+    let active = nav.active();
+    cosmic::widget::segmented_button::Selectable::deactivate(nav, active);
 }
 
 /// Icone du theme, avec des noms de repli si le theme ne porte pas le premier.

@@ -19,3 +19,10 @@ zram-tools
 # drop-in user@.service) reglaient un demon absent, et la documentation
 # promettait une protection que l'image n'avait pas.
 systemd-oomd
+
+# gamemode: gouverneur CPU et priorites pendant une partie (Steam, Heroic en
+# Flatpak lui parlent par le bus de session). Etait dans couche-windows.txt,
+# qui n'est plus dans l'image depuis la 0.7.1.
+gamemode [amd64]
+libvulkan1 [amd64]
+vulkan-tools [amd64]

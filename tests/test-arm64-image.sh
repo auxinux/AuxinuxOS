@@ -35,8 +35,8 @@ in_list() { grep -qx -- "$2" <<<"$1" && echo oui || echo non; }
 
 echo "== 1. Listes de paquets filtrees par architecture =="
 AMD="$("${NAMES}" amd64 "${LISTS}"/*.txt)"
-# couche-windows.txt (Wine, paquets :i386) n'est pas lue en arm64: build-image.sh
-# ne l'ajoute qu'en amd64.
+# couche-windows.txt (Wine, paquets :i386) n'est lue par aucune image: elle part
+# dans auxinux-center (amd64).
 mapfile -t ARM_LISTS < <(ls "${LISTS}"/*.txt | grep -v '/couche-windows\.txt$')
 ARM="$("${NAMES}" arm64 "${ARM_LISTS[@]}")"
 check "amd64: grub-pc-bin" "$(in_list "${AMD}" grub-pc-bin)" "oui"
@@ -51,8 +51,8 @@ check "arm64: pas de GRUB BIOS" "$(in_list "${ARM}" grub-pc-bin)" "non"
 check "arm64: pas de GRUB amd64" "$(in_list "${ARM}" grub-efi-amd64-bin)" "non"
 check "arm64: pas de decodage Intel" "$(in_list "${ARM}" intel-media-va-driver-non-free)" "non"
 check "arm64: aucun paquet :i386" "$(grep -c ':i386$' <<<"${ARM}")" "0"
-check "couche Windows lue en amd64 seulement" \
-  "$(grep -c 'EXTRA_LISTS=(couche-windows.txt' "${ROOT}/image-builder/build-image.sh")" "1"
+check "couche Windows dans aucune image (a la demande depuis la 0.7.1)" \
+  "$(grep -vE '^[[:space:]]*#' "${ROOT}/image-builder/build-image.sh" | grep -c 'couche-windows.txt')" "0"
 for p in spice-vdagent qemu-guest-agent open-vm-tools open-vm-tools-desktop; do
   check "arm64: outil invite ${p}" "$(in_list "${ARM}" "${p}")" "oui"
 done
@@ -145,7 +145,7 @@ if command -v dpkg-deb >/dev/null; then
   printf '#!/bin/sh\necho "auxinux-center %s"\n' "${VERSION}" > "${WORK}/center"; chmod +x "${WORK}/center"
   for arch in arm64 amd64; do
     AUXINUX_ARCH="${arch}" AUXINUX_STRIP=0 AUXINUX_CENTER_BIN="${WORK}/center" \
-      AUXINUX_RELEASE="0.7.0+20261025" "${ROOT}/packages/build-debs.sh" --out "${WORK}/debs-${arch}" \
+      AUXINUX_RELEASE="0.7.1+20261025" "${ROOT}/packages/build-debs.sh" --out "${WORK}/debs-${arch}" \
       >/dev/null 2>"${WORK}/debs.err"
     check "${arch}: construit" "$?" "0"
     CDEB="${WORK}/debs-${arch}/auxinux-center_${VERSION}_${arch}.deb"

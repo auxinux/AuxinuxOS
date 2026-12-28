@@ -223,7 +223,7 @@ echo "== 13. Wine 32 bits absent: accepte -> installe par le helper, puis wine =
 : > "${WINE_LOG}"
 WINE32_INSTALLABLE=1 ZENITY_LIST="${INSTALLER}" ZENITY_ANSWER=0 \
   run_wizard "${WORK}/Setup Jeu (v2).exe" >/dev/null 2>&1
-check "helper de l'assistant, paquet wine32:i386" "$(grep -c '^pkexec /usr/libexec/auxinux/auxinux-assistant-apply --deb wine32:i386$' "${WINE_LOG}")" "1"
+check "helper de l'assistant, couche Windows" "$(grep -c '^pkexec /usr/libexec/auxinux/auxinux-assistant-apply --windows$' "${WINE_LOG}")" "1"
 check "puis wine" "$(grep -c '^TARGET=' "${WINE_LOG}")" "1"
 touch "${WORK}/wine32-ok"
 

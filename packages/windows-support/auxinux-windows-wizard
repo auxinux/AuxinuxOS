@@ -214,34 +214,34 @@ case "${choice}" in
     ;;
 
   *)
-    if ! command -v wine >/dev/null 2>&1; then
-      die "$(t "Wine n'est pas installé sur ce système." "Wine is not installed on this system.")" 69
-    fi
-
-    # Wine 32 bits. PANNE CONSTATEE EN VM LE 2026-10-08: l'image n'installait
-    # que Wine 64 bits (wine32:i386 est une simple recommandation, et
-    # l'image est construite sans les recommandations). Or presque tous les
-    # INSTALLATEURS Windows sont des programmes 32 bits -- celui de 7-Zip 64
-    # bits compris: Wine refusait de les lancer (« wine32 is missing ») et
-    # l'assistant annoncait quand meme « termine ». Les nouvelles images
-    # l'ont; ici, on le propose aux machines installees avant.
-    if ! dpkg-query -W -f='${Status}' wine32:i386 2>/dev/null | grep -q 'install ok installed'; then
+    # Wine, 64 ET 32 bits. Depuis la 0.7.1, la couche Windows n'est plus dans
+    # l'image: elle s'installe ici, au premier programme. Le 32 bits compte
+    # autant que le 64 (panne constatee en VM le 2026-10-08): presque tous les
+    # INSTALLATEURS Windows sont des programmes 32 bits, celui de 7-Zip 64 bits
+    # compris, et Wine refusait de les lancer (« wine32 is missing »).
+    wine_ready() {
+      command -v wine >/dev/null 2>&1 &&
+        dpkg-query -W -f='${Status}' wine32:i386 2>/dev/null | grep -q 'install ok installed'
+    }
+    if ! wine_ready; then
       if ! zenity --question --no-wrap --title "Wine" \
         --text "$(t \
-          "Le composant qui fait tourner les programmes Windows 32 bits n'est pas installé.\nLa plupart des installateurs en ont besoin.\n\nL'installer maintenant ? (environ 150 Mo, mot de passe administrateur)" \
-          "The component that runs 32-bit Windows programs is not installed.\nMost installers need it.\n\nInstall it now? (about 150 MB, administrator password)")" 2>/dev/null; then
+          "Pour faire tourner des programmes Windows, AuxiNux OS doit d'abord installer Wine.\n\nL'installer maintenant ? (environ 350 Mo à télécharger, une seule fois, mot de passe administrateur)" \
+          "To run Windows programs, AuxiNux OS first needs to install Wine.\n\nInstall it now? (about 350 MB to download, only once, administrator password)")" 2>/dev/null; then
         exit 0
       fi
       # La fenetre d'attente ne s'ouvre qu'a la PREMIERE ligne du helper,
       # c'est-a-dire apres l'authentification: ouverte tout de suite, elle
       # recouvrait le champ du mot de passe de polkit (constate en VM).
-      pkexec "${APPLY_HELPER}" --deb wine32:i386 2>&1 \
+      pkexec "${APPLY_HELPER}" --windows 2>&1 \
         | { IFS= read -r first || exit 0
             { printf '%s\n' "${first}"; cat; } \
               | progress_window --title "Wine" \
-                                --text "$(t "Installation de Wine 32 bits…" "Installing 32-bit Wine…")"; }
-      dpkg-query -W -f='${Status}' wine32:i386 2>/dev/null | grep -q 'install ok installed' \
-        || die "$(t "L'installation de Wine 32 bits a échoué ou a été annulée." "Installing 32-bit Wine failed or was cancelled.")" 70
+                                --text "$(t "Installation de Wine…" "Installing Wine…")"; }
+      hash -r
+      wine_ready \
+        || die "$(t "L'installation de Wine a échoué ou a été annulée. Vérifiez la connexion Internet, puis recommencez." \
+                    "Installing Wine failed or was cancelled. Check your Internet connection, then try again.")" 70
     fi
 
     prefix="${PREFIX_ROOT}/${prefix_name}"

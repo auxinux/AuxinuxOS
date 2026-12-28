@@ -44,4 +44,4 @@ text/javascript=ca.auxinux.AuxiText.desktop
 application/pdf=org.kde.okular.desktop;ca.auxinux.pdf.desktop;
 # Courrier: Thunderbird (Flatpak, propose par l'assistant), sinon AuxiMail sur
 # les machines qui l'ont gardee. Meme regle du premier lanceur installe.
-x-scheme-handler/mailto=org.mozilla.Thunderbird.desktop;AuxiMail.desktop;
+x-scheme-handler/mailto=org.mozilla.thunderbird.desktop;org.mozilla.Thunderbird.desktop;AuxiMail.desktop;

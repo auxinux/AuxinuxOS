@@ -61,19 +61,26 @@ fn disk_checks(info: &SystemReport) -> Vec<HealthCheck> {
         };
         let advice = match severity {
             Severity::Critical => {
-                "Libérez de l'espace maintenant: videz le cache avec « auxi clean », \
-                 supprimez des applications inutilisées, ou supprimez d'anciens instantanés."
+                t!(
+                    "Libérez de l'espace maintenant: videz le cache avec « auxi clean », \
+                     supprimez des applications inutilisées, ou supprimez d'anciens instantanés.",
+                    "Free up space now: empty the cache with “auxi clean”, remove unused \
+                     applications, or delete old snapshots."
+                )
             }
             Severity::Warning => {
-                "Pensez à libérer de l'espace: « auxi clean » vide le cache des paquets."
+                t!(
+                    "Pensez à libérer de l'espace: « auxi clean » vide le cache des paquets.",
+                    "Think about freeing up space: “auxi clean” empties the package cache."
+                )
             }
             Severity::Ok => "",
         };
         out.push(check(
             &format!("disk:{}", disk.mount),
-            &format!("Espace disque — {}", disk.mount),
-            format!(
-                "{percent}% utilisé — {} Go libres sur {} Go",
+            &tf!("Espace disque — {}", "Disk space — {}", disk.mount),
+            tf!(
+                "{percent}% utilisé — {} Go libres sur {} Go", "{percent}% used — {} GB free of {} GB",
                 disk.available_gb, disk.total_gb
             ),
             severity,
@@ -83,10 +90,10 @@ fn disk_checks(info: &SystemReport) -> Vec<HealthCheck> {
     if out.is_empty() {
         out.push(check(
             "disk",
-            "Espace disque",
-            "aucun disque lisible",
+            t!("Espace disque", "Disk space"),
+            t!("aucun disque lisible", "no readable disk"),
             Severity::Warning,
-            "Vérifiez les montages avec « findmnt ».",
+            t!("Vérifiez les montages avec « findmnt ».", "Check the mounts with “findmnt”."),
         ));
     }
     out
@@ -94,21 +101,24 @@ fn disk_checks(info: &SystemReport) -> Vec<HealthCheck> {
 
 fn memory_check(info: &SystemReport) -> HealthCheck {
     if info.memory_total_mb == 0 {
-        return check("memory", "Mémoire", "indisponible", Severity::Ok, "");
+        return check("memory", t!("Mémoire", "Memory"), "indisponible", Severity::Ok, "");
     }
     let ratio = info.memory_used_mb as f32 / info.memory_total_mb as f32;
     let percent = (ratio * 100.0).round() as u32;
     let severity = if ratio >= MEM_WARN { Severity::Warning } else { Severity::Ok };
     check(
         "memory",
-        "Mémoire vive",
-        format!(
-            "{percent}% utilisée — {} Mo sur {} Mo",
+        t!("Mémoire vive", "Memory"),
+        tf!(
+            "{percent}% utilisée — {} Mo sur {} Mo", "{percent}% used — {} MB of {} MB",
             info.memory_used_mb, info.memory_total_mb
         ),
         severity,
         if severity == Severity::Warning {
-            "Fermez des applications, ou redémarrez si la mémoire ne se libère pas."
+            t!(
+                "Fermez des applications, ou redémarrez si la mémoire ne se libère pas.",
+                "Close some applications, or restart if the memory is not freed."
+            )
         } else {
             ""
         },
@@ -120,8 +130,8 @@ fn failed_services_check() -> HealthCheck {
     if !out.ok {
         return check(
             "services",
-            "Services système",
-            "état indisponible",
+            t!("Services système", "System services"),
+            t!("état indisponible", "state unavailable"),
             Severity::Ok,
             "",
         );
@@ -134,15 +144,22 @@ fn failed_services_check() -> HealthCheck {
         .collect();
 
     if failed.is_empty() {
-        return check("services", "Services système", "tous les services fonctionnent", Severity::Ok, "");
+        return check("services", t!(
+            "Services système",
+            "System services"
+        ), t!("tous les services fonctionnent", "all services are running"), Severity::Ok, "");
     }
     check(
         "services",
-        "Services système",
-        format!("{} service(s) en échec: {}", failed.len(), failed.join(", ")),
+        t!("Services système", "System services"),
+        tf!("{} service(s) en échec: {}", "{} failed service(s): {}", failed.len(), failed.join(", ")),
         Severity::Warning,
-        "Consultez le détail avec « systemctl status <service> ». Si la panne est \
-         apparue après une mise à jour, la restauration peut l'annuler.",
+        t!(
+            "Consultez le détail avec « systemctl status <service> ». Si la panne est apparue \
+             après une mise à jour, la restauration peut l'annuler.",
+            "See the details with “systemctl status <service>”. If the failure appeared after an \
+             update, a restore can undo it."
+        ),
     )
 }
 
@@ -154,32 +171,50 @@ fn updates_check() -> HealthCheck {
         if !scan.deb_ok {
             return check(
                 "updates",
-                "Mises à jour",
-                "la recherche de mises à jour du système a échoué",
+                t!("Mises à jour", "Updates"),
+                t!(
+                    "la recherche de mises à jour du système a échoué",
+                    "the search for system updates failed"
+                ),
                 Severity::Warning,
-                "apt n'a pas pu calculer les mises à jour (dépôt illisible, installation \
-                 interrompue). Lancez « Vérifier l'intégrité », ou retirez le dernier dépôt \
-                 ajouté dans Sources.",
+                t!(
+                    "apt n'a pas pu calculer les mises à jour (dépôt illisible, installation \
+                     interrompue). Lancez « Vérifier l'intégrité », ou retirez le dernier dépôt \
+                     ajouté dans Sources.",
+                    "apt could not compute the updates (unreadable repository, interrupted \
+                     installation). Run “Check integrity”, or remove the last repository added \
+                     in Sources."
+                ),
             );
         }
         if !scan.flatpak_ok {
             return check(
                 "updates",
-                "Mises à jour",
-                "système à jour; applications Flatpak non vérifiées (Flathub injoignable)",
+                t!("Mises à jour", "Updates"),
+                t!(
+                    "système à jour; applications Flatpak non vérifiées (Flathub injoignable)",
+                    "system up to date; Flatpak applications not checked (Flathub unreachable)"
+                ),
                 Severity::Ok,
                 "",
             );
         }
-        return check("updates", "Mises à jour", "le système est à jour", Severity::Ok, "");
+        return check("updates", t!(
+            "Mises à jour",
+            "Updates"
+        ), t!("le système est à jour", "the system is up to date"), Severity::Ok, "");
     }
     check(
         "updates",
-        "Mises à jour",
-        format!("{} mise(s) à jour disponible(s)", updates.len()),
+        t!("Mises à jour", "Updates"),
+        tf!("{} mise(s) à jour disponible(s)", "{} update(s) available", updates.len()),
         Severity::Warning,
-        "Installez-les depuis l'onglet « Mises à jour ». Un instantané est créé \
-         automatiquement avant, vous pourrez revenir en arrière.",
+        t!(
+            "Installez-les depuis l'onglet « Mises à jour ». Un instantané est créé \
+             automatiquement avant, vous pourrez revenir en arrière.",
+            "Install them from the “Updates” tab. A snapshot is created automatically first, so \
+             you can go back."
+        ),
     )
 }
 
@@ -188,29 +223,36 @@ fn rollback_check() -> HealthCheck {
     if !state.available {
         return check(
             "rollback",
-            "Restauration système",
-            format!("indisponible — {}", state.reason),
+            t!("Restauration système", "System restore"),
+            tf!("indisponible — {}", "unavailable — {}", state.reason),
             Severity::Warning,
-            "Sans instantanés, une mise à jour ratée ne peut pas être annulée. \
-             La restauration exige une installation sur BTRFS.",
+            t!(
+                "Sans instantanés, une mise à jour ratée ne peut pas être annulée. La \
+                 restauration exige une installation sur BTRFS.",
+                "Without snapshots, a failed update cannot be undone. Restoring requires an \
+                 installation on BTRFS."
+            ),
         );
     }
     if state.snapshots.is_empty() {
         return check(
             "rollback",
-            "Restauration système",
-            "active, mais aucun instantané enregistré",
+            t!("Restauration système", "System restore"),
+            t!("active, mais aucun instantané enregistré", "active, but no snapshot recorded"),
             Severity::Warning,
-            "Créez un premier point de restauration depuis l'onglet « Restauration ».",
+            t!(
+                "Créez un premier point de restauration depuis l'onglet « Restauration ».",
+                "Create a first restore point from the “Restore” tab."
+            ),
         );
     }
     check(
         "rollback",
-        "Restauration système",
-        format!(
+        t!("Restauration système", "System restore"),
+        tf!(
             "{} point(s) de restauration — le plus récent: {}",
-            state.snapshots.len(),
-            state.snapshots[0].date
+            "{} restore point(s) — the most recent: {}",
+            state.snapshots.len(), state.snapshots[0].date
         ),
         Severity::Ok,
         "",
@@ -220,27 +262,37 @@ fn rollback_check() -> HealthCheck {
 fn boot_time_check() -> HealthCheck {
     let out = run("systemd-analyze", &["time"]);
     if !out.ok || out.stdout.trim().is_empty() {
-        return check("boot", "Temps de démarrage", "indisponible", Severity::Ok, "");
+        return check("boot", t!(
+            "Temps de démarrage",
+            "Startup time"
+        ), "indisponible", Severity::Ok, "");
     }
     let line = out.stdout.lines().next().unwrap_or("").trim().to_string();
-    check("boot", "Temps de démarrage", line, Severity::Ok, "")
+    check("boot", t!("Temps de démarrage", "Startup time"), line, Severity::Ok, "")
 }
 
 fn apt_policy_check() -> HealthCheck {
     if crate::sources::apt_wrapper_enabled() {
         check(
             "apt-policy",
-            "Politique APT",
-            "APT direct est réactivé",
+            t!("Politique APT", "APT policy"),
+            t!("APT direct est réactivé", "Direct APT is enabled"),
             Severity::Ok,
-            "Les commandes apt fonctionnent normalement. « auxi » reste recommandé: \
-             il crée un instantané avant chaque opération, ce que apt ne fait pas.",
+            t!(
+                "Les commandes apt fonctionnent normalement. « auxi » reste recommandé: il crée \
+                 un instantané avant chaque opération, ce que apt ne fait pas.",
+                "apt commands work normally. “auxi” is still recommended: it creates a snapshot \
+                 before each operation, which apt does not do."
+            ),
         )
     } else {
         check(
             "apt-policy",
-            "Politique APT",
-            "APT direct est masqué, « auxi » prend le relais",
+            t!("Politique APT", "APT policy"),
+            t!(
+                "APT direct est masqué, « auxi » prend le relais",
+                "Direct APT is hidden, “auxi” takes over"
+            ),
             Severity::Ok,
             "",
         )
@@ -273,10 +325,17 @@ pub fn integrity() -> IntegrityReport {
             report: HealthReport {
                 checks: vec![check(
                     "integrity",
-                    "Vérification d'intégrité",
-                    "indisponible avec cette version d'auxi",
+                    t!("Vérification d'intégrité", "Integrity check"),
+                    t!(
+                        "indisponible avec cette version d'auxi",
+                        "unavailable with this version of auxi"
+                    ),
                     Severity::Warning,
-                    "Mettez le système à jour (onglet « Mises à jour »), puis relancez la vérification.",
+                    t!(
+                        "Mettez le système à jour (onglet « Mises à jour »), puis relancez la \
+                         vérification.",
+                        "Update the system (“Updates” tab), then run the check again."
+                    ),
                 )],
             },
             repairable: false,
@@ -322,21 +381,28 @@ pub fn repair(on_line: &mut dyn FnMut(&str)) -> ActionResult {
     let result = crate::progress::privileged(
         &[crate::updates::UPDATE_HELPER, "repair"],
         on_line,
-        "AuxiNux OS est réparé. Fermez la session puis rouvrez-la pour charger le Shell réparé.",
+        t!(
+            "AuxiNux OS est réparé. Fermez la session puis rouvrez-la pour charger le Shell réparé.",
+            "AuxiNux OS is repaired. Log out and back in to load the repaired Shell."
+        ),
     );
     // Le message de refus generique nomme `sudo auxi os upgrade`; ici, c'est
     // la reparation qu'il faut lancer en terminal. C'est justement le cas
     // d'une machine dont l'agent d'autorisation est en panne.
-    if !result.ok && result.message == crate::progress::AUTH_REFUSED {
-        return ActionResult::err(REPAIR_AUTH_REFUSED);
+    if !result.ok && result.message == crate::progress::AUTH_REFUSED.get() {
+        return ActionResult::err(REPAIR_AUTH_REFUSED.get());
     }
     result
 }
 
-pub const REPAIR_AUTH_REFUSED: &str = "Réparation annulée: l'autorisation administrateur n'a pas été donnée. \
-     Rien n'a été modifié.\n\
-     Si la fenêtre d'autorisation n'est pas apparue, c'est peut-être justement ce qu'il faut réparer: \
-     ouvrez un terminal et tapez sudo auxi repair";
+pub const REPAIR_AUTH_REFUSED: crate::lang::Text = crate::lang::text(
+    "Réparation annulée: l'autorisation administrateur n'a pas été donnée. Rien n'a été \
+     modifié.\nSi la fenêtre d'autorisation n'est pas apparue, c'est peut-être justement ce \
+     qu'il faut réparer: ouvrez un terminal et tapez sudo auxi repair",
+    "Repair cancelled: administrator authorisation was not given. Nothing was changed.\nIf the \
+     authorisation window did not appear, that may be exactly what needs repairing: open a \
+     terminal and type sudo auxi repair"
+);
 
 #[cfg(test)]
 mod tests {

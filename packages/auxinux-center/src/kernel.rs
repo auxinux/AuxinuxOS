@@ -130,9 +130,12 @@ pub fn load() -> Result<KernelState, String> {
     if !out.ok {
         let reason = out.stderr.trim();
         return Err(if reason.is_empty() {
-            "Lecture des noyaux impossible (auxi kernel list).".to_string()
+            t!(
+                "Lecture des noyaux impossible (auxi kernel list).",
+                "The kernels could not be read (auxi kernel list)."
+            ).to_string()
         } else {
-            format!("Lecture des noyaux impossible: {reason}")
+            tf!("Lecture des noyaux impossible: {reason}", "The kernels could not be read: {reason}")
         });
     }
     Ok(parse(&out.stdout))
@@ -142,20 +145,26 @@ pub fn install(version: &str, on_line: &mut dyn FnMut(&str)) -> ActionResult {
     progress::auxi(
         &["kernel", "install", version],
         on_line,
-        &format!("Noyau {version} installé."),
+        &tf!("Noyau {version} installé.", "Kernel {version} installed."),
     )
 }
 
 pub fn update(on_line: &mut dyn FnMut(&str)) -> ActionResult {
-    progress::auxi(&["kernel", "update"], on_line, "Noyaux à jour.")
+    progress::auxi(&["kernel", "update"], on_line, t!("Noyaux à jour.", "Kernels up to date."))
 }
 
 /// `version` = "latest": revenir au noyau le plus recent.
 pub fn activate(version: &str, on_line: &mut dyn FnMut(&str)) -> ActionResult {
     let success = if version == "latest" {
-        "Le noyau le plus récent sera utilisé au prochain démarrage.".to_string()
+        t!(
+            "Le noyau le plus récent sera utilisé au prochain démarrage.",
+            "The latest kernel will be used at the next start."
+        ).to_string()
     } else {
-        format!("Le noyau {version} sera utilisé au prochain démarrage.")
+        tf!(
+            "Le noyau {version} sera utilisé au prochain démarrage.",
+            "Kernel {version} will be used at the next start."
+        )
     };
     progress::auxi(&["kernel", "activate", version], on_line, &success)
 }
@@ -164,7 +173,7 @@ pub fn remove(version: &str, on_line: &mut dyn FnMut(&str)) -> ActionResult {
     progress::auxi(
         &["kernel", "remove", version],
         on_line,
-        &format!("Noyau {version} désinstallé."),
+        &tf!("Noyau {version} désinstallé.", "Kernel {version} uninstalled."),
     )
 }
 
@@ -173,9 +182,9 @@ pub fn set_dev_source(enabled: bool, on_line: &mut dyn FnMut(&str)) -> ActionRes
         &["kernel", "dev", if enabled { "on" } else { "off" }],
         on_line,
         if enabled {
-            "Noyaux en essai activés."
+            t!("Noyaux en essai activés.", "Test kernels enabled.")
         } else {
-            "Noyaux en essai désactivés."
+            t!("Noyaux en essai désactivés.", "Test kernels disabled.")
         },
     )
 }

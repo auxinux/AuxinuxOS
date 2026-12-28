@@ -421,7 +421,8 @@ Windows. Aucune ISO arm64 n'a encore été construite ni démarrée.
 - Bottles est installé par l’assistant, pas par l’image (un Flatpak et son
   runtime GNOME pèseraient près d’un gigaoctet dans l’ISO). Si l’assistant est
   passé, `auxinux-windows-wizard` propose de l’installer à l’ouverture du
-  premier `.exe` ; Wine, lui, est toujours dans l’image.
+  premier `.exe` ; Wine, lui, était dans l’image jusqu’à la 0.7.0 et s’installe
+  aussi au premier `.exe` depuis la 0.7.1.
 - `Cargo.lock` épingle `tinyvec` en 1.8.1 : la version 1.13.0, tirée
   transitivement par la pile de rendu de texte, ne compile pas.
 - La progression des opérations longues est **mesurée pour la partie DEB**

@@ -3,9 +3,10 @@
 Centre de contrôle d'AuxiNux OS : applications, mises à jour, santé du système,
 sources, réglages et restauration.
 
+- **Langues** : français et anglais, selon la langue de la session.
 - **Interface** : Rust + [libcosmic](https://github.com/pop-os/libcosmic), le
   toolkit natif du bureau COSMIC.
-- **Backend** : Rust (`apps`, `sources`, `system`, `health`, `recovery`,
+- **Backend** : Rust (`catalog`, `apps`, `sources`, `system`, `health`, `recovery`,
   `updates`), délègue à `flatpak`, à la CLI `auxi` et à `apt-cache`.
 - **Privilèges** : `pkexec` (agent polkit). Le Center n'écrit jamais
   directement sous `/etc`.
@@ -27,13 +28,14 @@ Go n'offre pas de binding GUI qui s'intègre au bureau.
 
 ## Sections
 
-- **Applications** — recherche, installation, désinstallation. **Flatpak
-  (Flathub) seulement**, sauf si l'installation DEB est activée dans les
-  Réglages (`auxi set deb=true`) : une liste déroulante Flatpak / DEB, sous les
-  boutons de vue, bascule alors toute la page. La fiche affiche toujours
-  l'identifiant réellement visé pour la source affichée.
-- **Mises à jour** — applications Flatpak, paquets DEB et système, avec le
-  rappel qu'un point de restauration est créé automatiquement avant.
+- **Applications** — rayons, recherche instantanée, et une fiche par
+  application : icône, captures, description en français et en anglais,
+  nouveautés, tailles. Installer, ouvrir, mettre à jour, désinstaller ; les
+  actions se mettent en file. **Flatpak (Flathub) d'abord**, une liste
+  déroulante Flatpak / DEB bascule toute la page.
+- **Mises à jour** — applications Flatpak une à une, paquets du système en un
+  bloc, avec le rappel qu'un point de restauration est créé automatiquement
+  avant.
 - **Santé du système** — espace disque, mémoire, services en échec, mises à
   jour en attente, état de la restauration, temps de démarrage. Chaque anomalie
   porte un **conseil en français courant**, pas seulement un chiffre.
@@ -41,7 +43,10 @@ Go n'offre pas de binding GUI qui s'intègre au bureau.
   arrière. Confirmation en deux temps, `/home` jamais touché.
 - **Sources** — dépôts APT (activer/désactiver/retirer), dépôts connus
   (VS Code, Docker, Mozilla, Mullvad, Signal), remotes Flatpak.
-- **Réglages** — politique APT (`auxi set apt=…`) et accès aux réglages COSMIC.
+- **Réglages** — bureau, politique APT (`auxi set apt=…`), profil d'usage.
+
+Dans une session AuxiNux Shell, ce que ses Paramètres offrent déjà n'est pas
+répété ici (voir `docs/auxinuxos-center.md`).
 
 ## Compilation
 

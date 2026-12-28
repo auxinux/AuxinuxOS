@@ -45,6 +45,12 @@ pub fn session_auxinux() -> bool {
         .unwrap_or(false)
 }
 
+/// Session AuxiNux Shell, avec ses Parametres: les pages du centre qui les
+/// repetent n'y sont pas montrees. Sous un autre bureau, elles le sont.
+pub fn parametres_du_shell() -> bool {
+    session_auxinux() && crate::util::in_path("auxinux-settings")
+}
+
 /// Fichiers kdeglobals, du moins prioritaire au plus prioritaire, comme
 /// KConfig: les dossiers systeme de XDG_CONFIG_DIRS en partant du dernier,
 /// puis celui de l'utilisateur.

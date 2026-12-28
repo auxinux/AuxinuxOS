@@ -12,21 +12,29 @@ use crate::ui::{widgets, App, Message};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let header = widgets::header(
-        "Réglages",
-        "Politique de paquets et accès aux réglages du bureau",
+        t!("Réglages", "Settings"),
+        t!(
+            "Bureau, politique de paquets et profil d'usage",
+            "Desktop, package policy and usage profile"
+        ),
         vec![],
     );
 
     let apt = widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Commandes APT directes"))
+            .push(widget::text::heading(t!("Commandes APT directes", "Direct APT commands")))
             .push(widget::text::caption(
-                "Par défaut, « apt » et « apt-get » fonctionnent directement: un \
-                 point de restauration est créé avant chaque opération, et le \
-                 noyau, le bureau et ce centre ne peuvent pas être retirés par \
-                 mégarde. Les masquer renvoie ces commandes vers « auxi », qui \
-                 met Flatpak en avant.",
+                t!(
+                    "Par défaut, « apt » et « apt-get » fonctionnent directement: un point de \
+                     restauration est créé avant chaque opération, et le noyau, le bureau et ce \
+                     centre ne peuvent pas être retirés par mégarde. Les masquer renvoie ces \
+                     commandes vers « auxi », qui met Flatpak en avant.",
+                    "By default, “apt” and “apt-get” work directly: a restore point is created \
+                     before each operation, and the kernel, the desktop and this center cannot \
+                     be removed by accident. Hiding them sends these commands to “auxi”, which \
+                     puts Flatpak first."
+                ),
             ))
             .push(
                 widget::Row::new()
@@ -34,9 +42,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     .align_y(iced::Alignment::Center)
                     .push(
                         widget::text::body(if app.apt_direct {
-                            "APT direct: actif (par défaut)"
+                            t!("APT direct: actif (par défaut)", "Direct APT: on (default)")
                         } else {
-                            "APT direct: masqué, renvoyé vers auxi"
+                            t!(
+                                "APT direct: masqué, renvoyé vers auxi",
+                                "Direct APT: hidden, sent to auxi"
+                            )
                         })
                         .width(iced::Length::Fill),
                     )
@@ -54,12 +65,21 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let deb = widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Applications DEB en ligne de commande"))
+            .push(widget::text::heading(t!(
+                "Applications DEB en ligne de commande",
+                "DEB applications on the command line"
+            )))
             .push(widget::text::caption(
-                "Les applications s'installent depuis Flatpak (Flathub), isolées du \
-                 système; la page Applications permet toujours de choisir DEB. Ce \
-                 réglage concerne « auxi install NOM »: activé, il prend le paquet \
-                 DEB quand aucun Flatpak n'existe.",
+                t!(
+                    "Les applications s'installent depuis Flatpak (Flathub), isolées du système; \
+                     la page Applications permet toujours de choisir DEB. Ce réglage concerne « \
+                     auxi install NOM »: activé, il prend le paquet DEB quand aucun Flatpak \
+                     n'existe.",
+                    "Applications are installed from Flatpak (Flathub), isolated from the \
+                     system; the Applications page always lets you choose DEB. This setting is \
+                     about “auxi install NAME”: when on, it takes the DEB package if no Flatpak \
+                     exists."
+                ),
             ))
             .push(
                 widget::Row::new()
@@ -67,9 +87,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     .align_y(iced::Alignment::Center)
                     .push(
                         widget::text::body(if app.deb_apps {
-                            "Repli DEB d'auxi install: activé"
+                            t!("Repli DEB d'auxi install: activé", "DEB fallback of auxi install: on")
                         } else {
-                            "Repli DEB d'auxi install: désactivé (recommandé)"
+                            t!(
+                                "Repli DEB d'auxi install: désactivé (recommandé)",
+                                "DEB fallback of auxi install: off (recommended)"
+                            )
                         })
                         .width(iced::Length::Fill),
                     )
@@ -85,16 +108,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // il appelle `auxinux-profile`, seul proprietaire de ces reglages.
     let mut profile_col = widget::Column::new()
         .spacing(8)
-        .push(widget::text::heading("Profil d'usage"));
+        .push(widget::text::heading(t!("Profil d'usage", "Usage profile")));
 
     if app.profile.available {
         let (label, effect) = crate::profile::describe(&app.profile.current);
         profile_col = profile_col
-            .push(widget::text::caption(format!(
-                "Actuel: {label} — {effect}"
+            .push(widget::text::caption(tf!(
+                "Actuel: {label} — {effect}", "Current: {label} — {effect}"
             )))
-            .push(widget::text::caption(format!(
+            .push(widget::text::caption(tf!(
                 "Alimentation {}, quantum audio {} échantillons, rtprio {}.",
+                "Power {}, audio quantum {} samples, rtprio {}.",
                 app.profile.power, app.profile.quantum, app.profile.rtprio
             )));
 
@@ -113,8 +137,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         profile_col = profile_col.push(row);
     } else {
         profile_col = profile_col.push(widget::text::caption(
-            "« auxinux-profile » est introuvable sur ce système: les profils \
-             d'usage ne sont pas disponibles.",
+            t!(
+                "« auxinux-profile » est introuvable sur ce système: les profils d'usage ne sont \
+                 pas disponibles.",
+                "“auxinux-profile” was not found on this system: usage profiles are not available."
+            ),
         ));
     }
 
@@ -128,21 +155,27 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // choix, installe a la demande depuis 2026-10-23. Comme les profils: le choix courant est affiche, non cliquable.
     let mut desktop_col = widget::Column::new()
         .spacing(8)
-        .push(widget::text::heading("Bureau"))
-        .push(widget::text::caption(format!(
-            "Ouvert à la connexion: {}. Le changement s'applique à la prochaine \
-             ouverture de session; l'écran de connexion permet aussi de choisir \
-             l'autre bureau pour une seule session.",
+        .push(widget::text::heading(t!("Bureau", "Desktop")))
+        .push(widget::text::caption(tf!(
+            "Ouvert à la connexion: {}. Le changement s'applique à la prochaine ouverture de \
+             session; l'écran de connexion permet aussi de choisir l'autre bureau pour une seule \
+             session.",
+            "Opened at login: {}. The change applies the next time you log in; the login screen \
+             also lets you choose the other desktop for a single session.",
             crate::session::label(&app.desktop.default)
         )));
     if let Some(running) = &app.desktop.running {
-        desktop_col = desktop_col.push(widget::text::caption(format!(
-            "Session en cours: {}.",
+        desktop_col = desktop_col.push(widget::text::caption(tf!(
+            "Session en cours: {}.", "Current session: {}.",
             crate::session::label(running)
         )));
     }
     for (id, label, description) in crate::session::DESKTOPS {
         let installed = app.desktop.installed.iter().any(|i| i == id);
+        // Plasma absent: son bouton « Installer », plus bas, suffit.
+        if !installed && id == "plasma" {
+            continue;
+        }
         let button = if id == app.desktop.default.as_str() {
             widget::button::suggested(label)
         } else if installed {
@@ -158,7 +191,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 .push(widget::text::caption(if installed {
                     description.to_string()
                 } else {
-                    format!("{description} (non installé)")
+                    tf!("{description} (non installé)", "{description} (not installed)")
                 })),
         );
     }
@@ -171,10 +204,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
             widget::Row::new()
                 .spacing(12)
                 .align_y(iced::Alignment::Center)
-                .push(widget::button::standard("Installer KDE Plasma").on_press(Message::InstallPlasma))
+                .push(widget::button::standard(t!(
+                    "Installer KDE Plasma",
+                    "Install KDE Plasma"
+                )).on_press(Message::InstallPlasma))
                 .push(widget::text::caption(
-                    "Bureau secondaire, à télécharger (Internet requis, environ 1 Go \
-                     une fois installé). AuxiNux Shell reste le bureau par défaut.",
+                    t!(
+                        "Bureau secondaire, à télécharger (Internet requis, environ 1 Go une \
+                         fois installé). AuxiNux Shell reste le bureau par défaut.",
+                        "Secondary desktop, to be downloaded (Internet required, about 1 GB once \
+                         installed). AuxiNux Shell remains the default desktop."
+                    ),
                 )),
         );
     } else if !plasma_running {
@@ -182,14 +222,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
             widget::Row::new()
                 .spacing(12)
                 .align_y(iced::Alignment::Center)
-                .push(widget::button::destructive("Retirer KDE Plasma").on_press(Message::RemovePlasma))
+                .push(widget::button::destructive(t!(
+                    "Retirer KDE Plasma",
+                    "Remove KDE Plasma"
+                )).on_press(Message::RemovePlasma))
                 .push(widget::text::caption(
-                    "Libère de la place. AuxiNux Shell redevient le bureau ouvert à la connexion.",
+                    t!(
+                        "Libère de la place. AuxiNux Shell redevient le bureau ouvert à la \
+                         connexion.",
+                        "Frees up space. AuxiNux Shell becomes the desktop opened at login again."
+                    ),
                 )),
         );
     } else {
         desktop_col = desktop_col.push(widget::text::caption(
-            "Pour retirer KDE Plasma, ouvrez une session AuxiNux Shell.",
+            t!(
+                "Pour retirer KDE Plasma, ouvrez une session AuxiNux Shell.",
+                "To remove KDE Plasma, open an AuxiNux Shell session."
+            ),
         ));
     }
     let desktop_choice = widget::container(desktop_col)
@@ -200,14 +250,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let assistant = widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Assistant de configuration"))
+            .push(widget::text::heading(t!("Assistant de configuration", "Setup assistant")))
             .push(widget::text::caption(
-                "L'assistant du premier démarrage: navigateur, lecteur \
-                 multimédia, applications selon votre profil, outils de vie privée. \
-                 Le relancer n'enlève rien: il installe ce que vous ajoutez.",
+                t!(
+                    "L'assistant du premier démarrage: navigateur, lecteur multimédia, \
+                     applications selon votre profil, outils de vie privée. Le relancer n'enlève \
+                     rien: il installe ce que vous ajoutez.",
+                    "The first start assistant: browser, media player, applications for your \
+                     profile, privacy tools. Running it again removes nothing: it installs what \
+                     you add."
+                ),
             ))
             .push(
-                widget::button::suggested("Relancer l'assistant")
+                widget::button::suggested(t!("Relancer l'assistant", "Run the assistant again"))
                     .on_press(Message::AssistantRestart),
             ),
     )
@@ -218,13 +273,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let desktop = widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Réglages du bureau"))
+            .push(widget::text::heading(t!("Réglages du bureau", "Desktop settings")))
             .push(widget::text::caption(
-                "Affichage, apparence, clavier, langue, réseau et comptes se \
-                 configurent dans les Paramètres d'AuxiNux Shell.",
+                t!(
+                    "Affichage, apparence, clavier, langue, réseau et comptes se configurent \
+                     dans les Paramètres d'AuxiNux Shell.",
+                    "Display, appearance, keyboard, language, network and accounts are \
+                     configured in the AuxiNux Shell Settings."
+                ),
             ))
             .push(
-                widget::button::suggested("Ouvrir les réglages du bureau")
+                widget::button::suggested(t!(
+                    "Ouvrir les réglages du bureau",
+                    "Open the desktop settings"
+                ))
                     .on_press(Message::OpenSystemSettings),
             ),
     )
@@ -235,14 +297,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let about = widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("À propos"))
+            .push(widget::text::heading(t!("À propos", "About")))
             .push(widget::text::body(app.os_version.clone()))
             .push(widget::text::caption(
-                "AuxiNux OS Center — centre de contrôle: applications, mises à jour, \
-                 santé, sources, réglages et restauration.",
+                t!(
+                    "AuxiNux OS Center — centre de contrôle: applications, mises à jour, santé, \
+                     sources, réglages et restauration.",
+                    "AuxiNux OS Center — control center: applications, updates, health, sources, \
+                     settings and restore."
+                ),
             ))
             .push(
-                widget::button::text("Site du projet")
+                widget::button::text(t!("Site du projet", "Project website"))
                     .on_press(Message::OpenUrl("https://os.auxinux.ca/auxinuxos".into())),
             ),
     )
@@ -250,22 +316,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .padding(14)
     .width(iced::Length::Fill);
 
+    let mut cards = widget::Column::new()
+        .spacing(12)
+        .push(desktop_choice)
+        .push(assistant)
+        .push(deb)
+        .push(apt)
+        .push(profile);
+    // Les Parametres du Shell ont deja ces deux cartes (demande d'aporler,
+    // 2026-12-28): elles ne servent que sous un autre bureau.
+    if !app.in_shell {
+        cards = cards.push(desktop).push(about);
+    }
+
     widget::Column::new()
         .spacing(16)
         .push(header)
-        .push(
-            widget::scrollable(
-                widget::Column::new()
-                    .spacing(12)
-                    .push(desktop_choice)
-                    .push(assistant)
-                    .push(deb)
-                    .push(apt)
-                    .push(profile)
-                    .push(desktop)
-                    .push(about),
-            )
-            .height(iced::Length::Fill),
-        )
+        .push(widget::scrollable(cards).height(iced::Length::Fill))
         .into()
 }

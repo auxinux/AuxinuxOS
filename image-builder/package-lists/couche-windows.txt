@@ -1,7 +1,12 @@
-# Couche WINDOWS: installee pour TOUT LE MONDE, quel que soit le profil
-# (arbitrage d'aporler, 2026-10-02: « Wine et la couche Proton sont installes
-# peu importe, pour faire tourner des applications Windows 11 »). Ex
-# layer-gaming.txt.
+# Couche WINDOWS, installee A LA DEMANDE (amd64), au premier programme Windows.
+#
+# Depuis la 0.7.1 (decision d'aporler, 2026-12-28: « Wine peut ne pas y etre,
+# mais les .exe et .msi doivent etre interceptes par Applications Windows, qui
+# installe ce qu'il faut »), cette liste n'est PLUS lue par build-image.sh:
+# build-debs.sh la livre dans auxinux-center (/usr/share/auxinux/
+# couche-windows.list) et `auxinux-assistant-apply --windows` l'installe (353 Mo
+# a telecharger, 1,9 Go installes, mesure le 2026-12-28). Du 2026-10-02 a la
+# 0.7.0, elle etait installee pour tout le monde. Ex layer-gaming.txt.
 #
 # Proton passe par Bottles (Flatpak, avec ses executeurs Proton-GE et DXVK),
 # que l'assistant de premier demarrage installe TOUJOURS, et que
@@ -71,7 +76,7 @@ libgnutls30t64:i386
 # Vulkan 64 bits ET 32 bits. Les jeux Windows passes par Proton/Wine sont
 # massivement 32 bits: sans les variantes i386, Vulkan retombe sur un rendu
 # logiciel ou refuse de demarrer. L'architecture i386 est ajoutee par
-# build-image.sh.
+# auxinux-assistant-apply.
 libvulkan1
 libvulkan1:i386
 mesa-vulkan-drivers

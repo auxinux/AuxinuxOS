@@ -34,7 +34,7 @@ pub struct Step {
 impl Step {
     pub fn starting() -> Self {
         Step {
-            label: "Démarrage…".into(),
+            label: t!("Démarrage…", "Starting…").into(),
             fraction: None,
             detail: String::new(),
         }
@@ -77,7 +77,7 @@ pub fn parse(line: &str) -> Parsed {
         "dlstatus" if fields.len() >= 4 => {
             if let Ok(percent) = fields[2].trim().parse::<f32>() {
                 return Parsed::Status {
-                    label: "Téléchargement",
+                    label: t!("Téléchargement", "Downloading"),
                     fraction: (percent / 100.0).clamp(0.0, 1.0),
                     detail: fields[3..].join(":").trim().to_string(),
                 };
@@ -88,11 +88,14 @@ pub fn parse(line: &str) -> Parsed {
                 let package = fields[1..i].join(":");
                 let message = fields[i + 1..].join(":").trim().to_string();
                 if fields[0] == "pmerror" {
-                    return Parsed::Log(format!("Erreur — {package}: {message}"));
+                    return Parsed::Log(tf!(
+                        "Erreur — {package}: {message}",
+                        "Error — {package}: {message}"
+                    ));
                 }
                 let percent: f32 = fields[i].trim().parse().unwrap_or(0.0);
                 return Parsed::Status {
-                    label: "Application des modifications",
+                    label: t!("Application des modifications", "Applying changes"),
                     fraction: (percent / 100.0).clamp(0.0, 1.0),
                     detail: message,
                 };
@@ -102,7 +105,7 @@ pub fn parse(line: &str) -> Parsed {
         "auxinux-progression" if fields.len() >= 2 => {
             if let Ok(percent) = fields[1].trim().parse::<f32>() {
                 return Parsed::Status {
-                    label: "Copie des fichiers",
+                    label: t!("Copie des fichiers", "Copying files"),
                     fraction: (percent / 100.0).clamp(0.0, 1.0),
                     detail: String::new(),
                 };
@@ -179,10 +182,14 @@ fn run_tracked(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) -> (Outp
 /// passe etait valide (reproduit en VM le 2026-10-22). Le Center ne pouvait
 /// alors plus rien mettre a jour, pas meme le Shell fautif; le terminal, qui
 /// passe par sudo et non par polkit, reste la seule issue: on la nomme.
-pub const AUTH_REFUSED: &str = "Opération annulée: l'autorisation administrateur n'a pas été donnée. \
-     Rien n'a été modifié.\n\
-     Si la fenêtre d'autorisation n'est pas apparue, ou a disparu après le mot de passe, \
-     faites la mise à jour dans un terminal: sudo auxi os upgrade";
+pub const AUTH_REFUSED: crate::lang::Text = crate::lang::text(
+    "Opération annulée: l'autorisation administrateur n'a pas été donnée. Rien n'a été \
+     modifié.\nSi la fenêtre d'autorisation n'est pas apparue, ou a disparu après le mot de \
+     passe, faites la mise à jour dans un terminal: sudo auxi os upgrade",
+    "Operation cancelled: administrator authorisation was not given. Nothing was changed.\nIf \
+     the authorisation window did not appear, or vanished after the password, run the update in \
+     a terminal: sudo auxi os upgrade"
+);
 
 /// Resultat affiche a l'utilisateur.
 pub fn conclude(out: &Output, recent: &[String], via_pkexec: bool, success: &str) -> ActionResult {
@@ -198,12 +205,18 @@ pub fn conclude(out: &Output, recent: &[String], via_pkexec: bool, success: &str
         && (out.code == Some(126)
             || (out.code == Some(127) && out.stderr.contains("Not authorized")))
     {
-        return ActionResult::err(AUTH_REFUSED);
+        return ActionResult::err(AUTH_REFUSED.get());
     }
     if recent.is_empty() {
         return ActionResult::err(match out.code {
-            Some(code) => format!("Échec de l'opération (code {code}), sans message."),
-            None => "Échec de l'opération: le programme s'est arrêté sans message.".to_string(),
+            Some(code) => tf!(
+                "Échec de l'opération (code {code}), sans message.",
+                "The operation failed (code {code}), without a message."
+            ),
+            None => t!(
+                "Échec de l'opération: le programme s'est arrêté sans message.",
+                "The operation failed: the program stopped without a message."
+            ).to_string(),
         });
     }
     ActionResult::err(recent.join("\n"))

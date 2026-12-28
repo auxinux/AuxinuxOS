@@ -56,12 +56,49 @@ Sans cette séparation, la moindre vérification de la logique exigerait
 Wayland, libxkbcommon et une pile graphique complète — impossible en
 intégration continue et sur la plupart des machines de développement.
 
-## Logique de priorité de source
+## Catalogue des applications (0.2.20)
 
-- Recherche Flathub (prioritaire) puis `apt-cache search`.
-- Si une app Flathub correspond à un paquet DEB (heuristique nom/app-id) → DEB
-  ajouté comme **source alternative**, défaut = Flathub.
-- App absente de Flathub mais présente en DEB → affichée, source = AuxiNux DEB.
+`catalog.rs` lit deux sources déjà sur la machine et les fusionne par
+identifiant AppStream : l'AppStream de Flathub (54 Mo de XML) et le DEP-11 de
+Debian (23 Mo de YAML). Le résultat est gardé dans `~/.cache/auxinux-center` et
+refait seulement quand une source change. La recherche est donc locale et
+immédiate, là où `flatpak search` relisait tout le XML à chaque fois.
+
+- Défaut = Flathub ; le paquet DEB de la même application devient la **source
+  alternative**. Le lien vient des métadonnées ; l'ancienne devinette sur le nom
+  ne sert plus que de repli.
+- App absente de Flathub mais présente en DEB → affichée, source = DEB.
+- **Français** : Flathub n'a de résumé en français que pour une application sur
+  cinq. Celui de Debian comble une partie du manque ; `popular.rs` fournit un
+  texte écrit par AuxiNux pour les applications les plus demandées. Le reste
+  s'affiche en anglais, et la fiche le dit.
+- **Icônes DEB** : `data/apt/51auxinux-center-icons` demande à apt les icônes
+  64x64 de Debian (environ 7 Mo).
+- **Captures** (`shots.rs`) : téléchargées à l'ouverture d'une fiche seulement.
+  Voir [la position vie privée](privacy-stance.md).
+
+## Langue
+
+Le centre est en français ou en anglais, selon la langue du Shell, sinon celle
+du système. Il n'a pas de réglage à lui : ce serait un doublon. Les deux textes
+sont côte à côte dans le code (`t!("Fermer", "Close")`, `tf!` avec variables,
+`lang::text` dans une table constante) : une traduction oubliée ne compile pas.
+
+## Pas de doublon avec les Paramètres du Shell
+
+Dans une session AuxiNux Shell, le centre ne montre pas ce que les Paramètres
+du Shell offrent déjà : page « Fonctionnalités AuxiNux » (lecteurs virtuels,
+activation), cartes « Réglages du bureau » et « À propos », carte « Matériel et
+session ». Sous un autre bureau (Plasma…), tout est là. Règle :
+`apparence::parametres_du_shell()`.
+
+## Ouvrir le centre au bon endroit
+
+- `auxinux-center --rechercher TERME`
+- `auxinux-center --application ID` (identifiant Flatpak ou paquet)
+- `auxinux-center --page maj|installees|sante|restauration|sources|reglages`
+
+## Identifiant par source
 
 La fusion conserve désormais un **identifiant par source** (`AppEntry.deb_name`).
 En 0.1, une fiche Flathub basculée sur DEB transmettait l'app-id Flatpak
@@ -73,8 +110,8 @@ l'identifiant réellement visé sous chaque fiche.
 
 | Section | Rôle |
 |---|---|
-| Applications | recherche, installation, désinstallation, bascule Flathub/DEB |
-| Mises à jour | applications et système, via `auxi upgrade` (donc avec instantané) |
+| Applications | rayons, recherche, fiche détaillée (captures, FR/EN), installation, ouverture, désinstallation, bascule Flathub/DEB |
+| Mises à jour | applications une à une (nouveautés, tailles) et système en un bloc, via `auxi upgrade` (donc avec instantané) |
 | Santé | disque, mémoire, services en échec, mises à jour, restauration, démarrage |
 | Restauration | instantanés BTRFS : lister, créer, revenir en arrière |
 | Sources | dépôts APT, dépôts connus, remotes Flatpak |
@@ -115,13 +152,7 @@ pas six pages.
 Livré en 0.2 : libcosmic, opérations asynchrones, identifiant par source,
 sections Mises à jour / Santé / Restauration.
 
-Reste à faire :
+Livré ensuite : sortie en direct et barre de progression, puis en 0.2.20
+catalogue AppStream unifié, file d'opérations et interface bilingue.
 
-- **AppStream unifié** : icônes, captures d'écran et descriptions riches dans
-  les listes, et une correspondance Flatpak/DEB fondée sur les métadonnées
-  plutôt que sur l'heuristique de nom actuelle.
-- **Sortie en direct** des opérations longues : aujourd'hui seul le résultat
-  final s'affiche, l'utilisateur ne voit pas la progression d'un gros
-  téléchargement.
-- **Barre de progression** réelle, adossée à cette sortie.
-- Sections additionnelles possibles : pilotes, assistant Wine, sauvegardes.
+Pistes : pilotes, sauvegardes.

@@ -41,11 +41,12 @@ pub fn run(args: &[String]) -> i32 {
         // La sortie des operations part sur stderr, au fil de l'eau: stdout
         // reste reserve au JSON du resultat.
         "install" => json(&crate::apps::install(a(1), src(2), &mut |l| eprintln!("{l}"))),
-        "remove" => json(&crate::apps::remove(a(1), src(2), &mut |l| eprintln!("{l}"))),
+        "remove" => json(&crate::apps::remove(a(1), src(2), a(3) == "--delete-data", &mut |l| eprintln!("{l}"))),
         "update" => json(&crate::apps::update_app(a(1), src(2), &mut |l| eprintln!("{l}"))),
         "refresh" => json(&crate::updates::refresh_indexes(&mut |l| eprintln!("{l}"))),
         "upgrade" => json(&crate::updates::upgrade_all(&mut |l| eprintln!("{l}"))),
-        "details" => json(&crate::apps::app_details(a(1), src(2))),
+        "removal" => json(&crate::apps::removal_preview(a(1))),
+        "details" => json(&crate::apps::complete_details(a(1), src(2))),
         "status" => json(&crate::apps::app_status(a(1), src(2))),
         "sources" => json(&crate::sources::list_apt_sources()),
         "toggle" => json(&crate::sources::set_apt_source_enabled(a(1), a(2) == "on")),
@@ -64,7 +65,7 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!(
                 "commandes: search|installed|featured|updates|install|remove|update|\n\
                  refresh|upgrade|\n\
-                 details|status|sources|toggle|presets|add-preset|remotes|\n\
+                 details|removal|status|sources|toggle|presets|add-preset|remotes|\n\
                  apt-status|sysinfo|health|snapshots|profile|set-profile"
             );
             return 64;

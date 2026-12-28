@@ -93,3 +93,39 @@ pub fn carte<'a>() -> cosmic::theme::Container<'a> {
         style
     })
 }
+
+/// `carte`, cliquable: un voile au survol et a l'appui.
+pub fn carte_cliquable() -> cosmic::theme::Button {
+    use cosmic::iced::{Background, Color};
+    use cosmic::widget::button::Style;
+
+    fn style(theme: &cosmic::Theme, voile: f32) -> Style {
+        use cosmic::iced::widget::container::Catalog;
+        let base = Catalog::style(theme, &carte());
+        let ton = if theme.cosmic().is_dark { Color::WHITE } else { Color::BLACK };
+        Style {
+            background: base.background,
+            overlay: (voile > 0.0).then_some(Background::Color(Color { a: voile, ..ton })),
+            border_radius: base.border.radius,
+            border_width: base.border.width,
+            border_color: base.border.color,
+            text_color: base.text_color,
+            icon_color: base.icon_color,
+            ..Style::new()
+        }
+    }
+    cosmic::theme::Button::Custom {
+        active: Box::new(|focus, t| {
+            let mut s = style(t, 0.0);
+            // Parcours au clavier: la vignette visee doit se voir.
+            if focus {
+                s.outline_width = 2.0;
+                s.outline_color = t.cosmic().accent_color().into();
+            }
+            s
+        }),
+        disabled: Box::new(|t| style(t, 0.0)),
+        hovered: Box::new(|_, t| style(t, 0.06)),
+        pressed: Box::new(|_, t| style(t, 0.12)),
+    }
+}

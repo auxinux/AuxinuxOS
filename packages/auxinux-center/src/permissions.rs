@@ -18,14 +18,15 @@
 //!
 //! Ce module ne depend pas de l'interface (`cargo test --no-default-features`).
 
+use crate::lang::{text, Text};
 use crate::model::ActionResult;
 use crate::util::run;
 
 /// Une permission montree dans le centre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Permission {
-    pub label: &'static str,
-    pub detail: &'static str,
+    pub label: Text,
+    pub detail: Text,
     /// Cle de la section [Context] des metadonnees Flatpak.
     key: &'static str,
     /// Valeur dans cette cle (« network », « home »...).
@@ -34,32 +35,35 @@ pub struct Permission {
 
 pub const PERMISSIONS: [Permission; 5] = [
     Permission {
-        label: "Réseau",
-        detail: "Internet et le réseau local",
+        label: text("Réseau", "Network"),
+        detail: text("Internet et le réseau local", "Internet and the local network"),
         key: "shared",
         value: "network",
     },
     Permission {
-        label: "Dossier personnel",
-        detail: "Lire et modifier tous vos fichiers",
+        label: text("Dossier personnel", "Home folder"),
+        detail: text("Lire et modifier tous vos fichiers", "Read and change all your files"),
         key: "filesystems",
         value: "home",
     },
     Permission {
-        label: "Tous les fichiers du système",
-        detail: "Y compris les disques et clés USB branchés",
+        label: text("Tous les fichiers du système", "All system files"),
+        detail: text(
+            "Y compris les disques et clés USB branchés",
+            "Including connected disks and USB keys"
+        ),
         key: "filesystems",
         value: "host",
     },
     Permission {
-        label: "Périphériques",
-        detail: "Webcam, manettes, clés de sécurité…",
+        label: text("Périphériques", "Devices"),
+        detail: text("Webcam, manettes, clés de sécurité…", "Webcam, game controllers, security keys…"),
         key: "devices",
         value: "all",
     },
     Permission {
-        label: "Son et micro",
-        detail: "Lire du son et enregistrer le micro",
+        label: text("Son et micro", "Sound and microphone"),
+        detail: text("Lire du son et enregistrer le micro", "Play sound and record the microphone"),
         key: "sockets",
         value: "pulseaudio",
     },
@@ -154,7 +158,10 @@ pub fn list() -> Result<Vec<AppPerms>, String> {
     let out = run("flatpak", &["list", "--app", "--columns=application,name"]);
     if !out.ok {
         return Err(if out.stderr.trim().is_empty() {
-            "lecture des applications Flatpak impossible".into()
+            t!(
+                "lecture des applications Flatpak impossible",
+                "the Flatpak applications could not be read"
+            ).into()
         } else {
             out.stderr.trim().to_string()
         });
@@ -195,10 +202,13 @@ fn override_flag(perm: &Permission, allow: bool) -> String {
 /// Accorde ou retire une permission, pour cet utilisateur seulement.
 pub fn set(app_id: &str, perm: usize, allow: bool) -> ActionResult {
     let Some(p) = PERMISSIONS.get(perm) else {
-        return ActionResult::err("permission inconnue");
+        return ActionResult::err(t!("permission inconnue", "unknown permission"));
     };
     if !safe_id(app_id) {
-        return ActionResult::err("identifiant d'application invalide");
+        return ActionResult::err(t!(
+            "identifiant d'application invalide",
+            "invalid application identifier"
+        ));
     }
     let flag = override_flag(p, allow);
     let out = run("flatpak", &["override", "--user", &flag, app_id]);
@@ -207,7 +217,7 @@ pub fn set(app_id: &str, perm: usize, allow: bool) -> ActionResult {
             "{}: {} {}",
             app_id,
             p.label,
-            if allow { "autorisé" } else { "retiré" }
+            if allow { t!("autorisé", "allowed") } else { t!("retiré", "removed") }
         ))
     } else {
         ActionResult::err(out.stderr.trim().to_string())
@@ -218,11 +228,17 @@ pub fn set(app_id: &str, perm: usize, allow: bool) -> ActionResult {
 /// permissions que ses auteurs ont declarees.
 pub fn reset(app_id: &str) -> ActionResult {
     if !safe_id(app_id) {
-        return ActionResult::err("identifiant d'application invalide");
+        return ActionResult::err(t!(
+            "identifiant d'application invalide",
+            "invalid application identifier"
+        ));
     }
     let out = run("flatpak", &["override", "--user", "--reset", app_id]);
     if out.ok {
-        ActionResult::ok(format!("{app_id}: permissions d'origine rétablies"))
+        ActionResult::ok(tf!(
+            "{app_id}: permissions d'origine rétablies",
+            "{app_id}: original permissions restored"
+        ))
     } else {
         ActionResult::err(out.stderr.trim().to_string())
     }
@@ -242,7 +258,7 @@ mod tests {
         org.freedesktop.FileManager1=talk\n";
 
     fn idx(label: &str) -> usize {
-        PERMISSIONS.iter().position(|p| p.label == label).unwrap()
+        PERMISSIONS.iter().position(|p| p.label.get() == label).unwrap()
     }
 
     #[test]

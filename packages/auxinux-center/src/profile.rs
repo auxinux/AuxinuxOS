@@ -67,33 +67,45 @@ fn parse_status(text: &str) -> ProfileState {
 pub fn describe(name: &str) -> (&'static str, &'static str) {
     match name {
         "bureautique" => (
-            "Bureautique",
-            "Réactivité du bureau, autonomie préservée.",
+            t!("Bureautique", "Office"),
+            t!(
+                "Réactivité du bureau, autonomie préservée.",
+                "Responsive desktop, battery life preserved."
+            ),
         ),
         "multimedia" => (
-            "Multimédia",
-            "Latence audio basse, priorité temps réel, plein régime.",
+            t!("Multimédia", "Multimedia"),
+            t!(
+                "Latence audio basse, priorité temps réel, plein régime.",
+                "Low audio latency, real-time priority, full power."
+            ),
         ),
         "gaming" => (
-            "Jeu",
-            "Limites relevées pour Proton, mitigation split-lock levée, plein régime.",
+            t!("Jeu", "Gaming"),
+            t!(
+                "Limites relevées pour Proton, mitigation split-lock levée, plein régime.",
+                "Limits raised for Proton, split-lock mitigation off, full power."
+            ),
         ),
-        _ => ("Inconnu", ""),
+        _ => (t!("Inconnu", "Unknown"), ""),
     }
 }
 
 pub fn set(name: &str) -> ActionResult {
     if !PROFILES.contains(&name) {
-        return ActionResult::err(format!("profil inconnu: {name}"));
+        return ActionResult::err(tf!("profil inconnu: {name}", "unknown profile: {name}"));
     }
     let out = run_pkexec(&["auxinux-profile", "set", name]);
     if out.ok {
         let (label, _) = describe(name);
-        ActionResult::ok(format!("Profil d'usage: {label}"))
+        ActionResult::ok(tf!("Profil d'usage: {label}", "Usage profile: {label}"))
     } else {
         let msg = out.stderr.trim();
         ActionResult::err(if msg.is_empty() {
-            "Changement de profil refusé ou annulé".to_string()
+            t!(
+                "Changement de profil refusé ou annulé",
+                "Profile change refused or cancelled"
+            ).to_string()
         } else {
             msg.to_string()
         })

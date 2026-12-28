@@ -218,17 +218,20 @@ pub fn is_kernel_dev_source(file: &str) -> bool {
 
 pub fn set_apt_source_enabled(file: &str, enabled: bool) -> ActionResult {
     if file.contains('/') || file.contains("..") {
-        return ActionResult::err("nom de fichier invalide");
+        return ActionResult::err(t!("nom de fichier invalide", "invalid file name"));
     }
     if !is_safe_source_file(file) {
-        return ActionResult::err("nom de fichier invalide");
+        return ActionResult::err(t!("nom de fichier invalide", "invalid file name"));
     }
     // L'assistant privilegie renomme (ou remet « Enabled: yes ») et rafraichit
     // les listes: une seule authentification, sous l'action « sources de
     // logiciels », et le controle du nom est fait cote root.
     let out = run_pkexec(&[SOURCE_HELPER, if enabled { "enable" } else { "disable" }, file]);
     if out.ok {
-        ActionResult::ok(if enabled { "Dépôt activé" } else { "Dépôt désactivé" })
+        ActionResult::ok(if enabled { t!(
+            "Dépôt activé",
+            "Repository enabled"
+        ) } else { t!("Dépôt désactivé", "Repository disabled") })
     } else {
         ActionResult::err(helper_error(&out.stderr))
     }
@@ -236,25 +239,28 @@ pub fn set_apt_source_enabled(file: &str, enabled: bool) -> ActionResult {
 
 pub fn remove_apt_source(file: &str) -> ActionResult {
     if file.contains('/') || file.contains("..") {
-        return ActionResult::err("nom de fichier invalide");
+        return ActionResult::err(t!("nom de fichier invalide", "invalid file name"));
     }
     let base = file.trim_end_matches(".disabled");
     if is_protected(base) {
-        return ActionResult::err("Dépôt système protégé (non supprimable)");
+        return ActionResult::err(t!(
+            "Dépôt système protégé (non supprimable)",
+            "System repository protected (cannot be removed)"
+        ));
     }
     if !is_safe_source_file(file) {
-        return ActionResult::err("nom de fichier invalide");
+        return ActionResult::err(t!("nom de fichier invalide", "invalid file name"));
     }
     let present = [format!("{SOURCES_DIR}/{base}"), format!("{SOURCES_DIR}/{base}.disabled")]
         .iter()
         .any(|f| Path::new(f).exists());
     if !present {
-        return ActionResult::ok("rien à retirer");
+        return ActionResult::ok(t!("rien à retirer", "nothing to remove"));
     }
     // L'assistant retire aussi la cle du depot et son condensat epingle.
     let out = run_pkexec(&[SOURCE_HELPER, "remove", file]);
     if out.ok {
-        ActionResult::ok("Dépôt retiré")
+        ActionResult::ok(t!("Dépôt retiré", "Repository removed"))
     } else {
         ActionResult::err(helper_error(&out.stderr))
     }
@@ -277,23 +283,38 @@ fn preset_defs() -> Vec<(&'static str, PresetDef)> {
     vec![
         ("vscode", PresetDef {
             name: "Visual Studio Code",
-            desc: "Éditeur de code Microsoft, très populaire.",
+            desc: t!(
+                "Éditeur de code Microsoft, très populaire.",
+                "Microsoft's code editor, very popular."
+            ),
         }),
         ("docker", PresetDef {
             name: "Docker CE",
-            desc: "Moteur de conteneurs Docker (dépôt officiel).",
+            desc: t!(
+                "Moteur de conteneurs Docker (dépôt officiel).",
+                "Docker container engine (official repository)."
+            ),
         }),
         ("mozilla", PresetDef {
             name: "Mozilla Firefox",
-            desc: "Firefox officiel par Mozilla, mises à jour rapides.",
+            desc: t!(
+                "Firefox officiel par Mozilla, mises à jour rapides.",
+                "Official Firefox by Mozilla, fast updates."
+            ),
         }),
         ("mullvad", PresetDef {
             name: "Mullvad VPN",
-            desc: "VPN axé vie privée, sans journaux, paiement anonyme possible.",
+            desc: t!(
+                "VPN axé vie privée, sans journaux, paiement anonyme possible.",
+                "Privacy-focused VPN, no logs, anonymous payment possible."
+            ),
         }),
         ("signal", PresetDef {
             name: "Signal Desktop",
-            desc: "Messagerie chiffrée de bout en bout, orientée vie privée.",
+            desc: t!(
+                "Messagerie chiffrée de bout en bout, orientée vie privée.",
+                "End-to-end encrypted messaging, privacy-focused."
+            ),
         }),
     ]
 }
@@ -315,11 +336,11 @@ pub fn list_source_presets() -> Vec<SourcePreset> {
 
 pub fn add_source_preset(preset: &str) -> ActionResult {
     let Some((id, d)) = preset_defs().into_iter().find(|(id, _)| *id == preset) else {
-        return ActionResult::err(format!("preset inconnu: {preset}"));
+        return ActionResult::err(tf!("preset inconnu: {preset}", "unknown preset: {preset}"));
     };
     let out = run_pkexec(&[SOURCE_HELPER, "preset", id]);
     if out.ok {
-        ActionResult::ok(format!("Dépôt '{}' ajouté", d.name))
+        ActionResult::ok(tf!("Dépôt '{}' ajouté", "Repository '{}' added", d.name))
     } else {
         ActionResult::err(helper_error(&out.stderr))
     }
@@ -336,7 +357,10 @@ fn helper_error(stderr: &str) -> String {
         .trim()
         .to_string();
     if msg.is_empty() {
-        "Ajout du dépôt impossible (authentification refusée ?)".into()
+        t!(
+            "Ajout du dépôt impossible (authentification refusée ?)",
+            "The repository could not be added (authentication refused?)"
+        ).into()
     } else {
         msg
     }
@@ -348,10 +372,13 @@ pub fn add_custom_apt_source(name: &str, sources_body: &str, key_url: &str) -> A
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
     if safe.is_empty() || safe.len() > 64 {
-        return ActionResult::err("nom invalide");
+        return ActionResult::err(t!("nom invalide", "invalid name"));
     }
     if is_reserved_name(&safe) {
-        return ActionResult::err(format!("« {safe} » est un nom réservé au système: choisissez-en un autre"));
+        return ActionResult::err(tf!(
+            "« {safe} » est un nom réservé au système: choisissez-en un autre",
+            "“{safe}” is a name reserved for the system: choose another one"
+        ));
     }
     // Un champ par ligne, quelle que soit la facon dont il a ete tape.
     let normalized = normalize_sources_body(sources_body);
@@ -361,19 +388,27 @@ pub fn add_custom_apt_source(name: &str, sources_body: &str, key_url: &str) -> A
     // qui s'execute en root.
     if !is_safe_sources_body(sources_body) {
         return ActionResult::err(
-            "corps de dépôt invalide: Types, URIs et Suites sont obligatoires (champs deb822, sans caractère spécial)",
+            t!(
+                "corps de dépôt invalide: Types, URIs et Suites sont obligatoires (champs \
+                 deb822, sans caractère spécial)",
+                "invalid repository body: Types, URIs and Suites are required (deb822 fields, no \
+                 special character)"
+            ),
         );
     }
     let key_trimmed = key_url.trim();
     if !key_trimmed.is_empty() && !is_safe_key_url(key_trimmed) {
-        return ActionResult::err("URL de clé invalide (https:// requis)");
+        return ActionResult::err(t!(
+            "URL de clé invalide (https:// requis)",
+            "invalid key URL (https:// required)"
+        ));
     }
 
     // argv, jamais un script: ni le corps ni l'URL ne sont interpretes par un
     // shell a un quelconque moment.
     let out = run_pkexec(&[SOURCE_HELPER, "custom", &safe, key_trimmed, sources_body]);
     if out.ok {
-        ActionResult::ok(format!("Dépôt '{safe}' ajouté"))
+        ActionResult::ok(tf!("Dépôt '{safe}' ajouté", "Repository '{safe}' added"))
     } else {
         ActionResult::err(helper_error(&out.stderr))
     }
@@ -431,7 +466,7 @@ fn is_system_remote(name: &str) -> bool {
 
 pub fn set_flatpak_remote_enabled(name: &str, enabled: bool) -> ActionResult {
     if !is_safe_remote_name(name) {
-        return ActionResult::err("nom de remote invalide");
+        return ActionResult::err(t!("nom de remote invalide", "invalid remote name"));
     }
     let flag = if enabled { "--enable" } else { "--disable" };
     // Un remote de l'installation de l'utilisateur (flatpak --user) se regle
@@ -444,7 +479,7 @@ pub fn set_flatpak_remote_enabled(name: &str, enabled: bool) -> ActionResult {
         run("flatpak", &["remote-modify", "--user", flag, name])
     };
     if out.ok {
-        ActionResult::ok("Remote mis à jour")
+        ActionResult::ok(t!("Remote mis à jour", "Remote updated"))
     } else {
         ActionResult::err(out.stderr)
     }
@@ -465,7 +500,7 @@ pub fn set_apt_wrapper(enabled: bool) -> ActionResult {
     let val = if enabled { "apt=true" } else { "apt=false" };
     let out = run_pkexec(&["auxi", "set", val]);
     if out.ok {
-        ActionResult::ok("Politique APT mise à jour")
+        ActionResult::ok(t!("Politique APT mise à jour", "APT policy updated"))
     } else {
         ActionResult::err(out.stderr)
     }
@@ -486,9 +521,15 @@ pub fn set_deb_apps(enabled: bool) -> ActionResult {
     let out = run_pkexec(&["auxi", "set", val]);
     if out.ok {
         ActionResult::ok(if enabled {
-            "Installation DEB activée (Flatpak reste prioritaire)"
+            t!(
+                "Installation DEB activée (Flatpak reste prioritaire)",
+                "DEB installation enabled (Flatpak still comes first)"
+            )
         } else {
-            "Installation DEB désactivée: Flatpak seulement"
+            t!(
+                "Installation DEB désactivée: Flatpak seulement",
+                "DEB installation disabled: Flatpak only"
+            )
         })
     } else {
         ActionResult::err(out.stderr)

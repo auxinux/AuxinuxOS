@@ -93,7 +93,7 @@ propose les applications qui vont avec :
 | Jeu | Heroic | Steam, Lutris, ProtonUp-Qt |
 
 Steam n'est jamais coché d'avance : il collecte pour son compte (voir
-`docs/privacy-stance.md`). Wine (dans l'image) et Bottles (installé par
+`docs/privacy-stance.md`). Wine (installé au premier programme Windows) et Bottles (installé par
 l'assistant quels que soient les choix) font tourner les applications Windows
 pour tous les profils. Le profil se change ensuite dans Réglages ; relancer
 l'assistant installe ce qu'on ajoute, sans rien retirer.

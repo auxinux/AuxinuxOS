@@ -106,4 +106,26 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/auxinux/auxinux-session-helper</annotate>
   </action>
+  <!--
+    La commande auxi elle-meme: installer ou desinstaller une application DEB,
+    changer de noyau, creer ou restaurer un point de restauration, reglages.
+    Sans action dediee, pkexec demandait en anglais « Authentication is needed
+    to run ... as the super user » (vu en VM le 2026-12-28). La commande reste
+    affichee: cette action couvre tout auxi, l'invite doit dire quoi.
+    Droits INCHANGES par rapport a l'action generique de pkexec: mot de passe
+    demande a chaque fois, jamais garde.
+  -->
+  <action id="ca.auxinux.center.auxi">
+    <description>Change the software or settings of AuxiNux OS</description>
+    <description xml:lang="fr">Modifier les logiciels ou les réglages d'AuxiNux OS</description>
+    <message>Authentication is required to change the software or settings of this computer: $(command_line)</message>
+    <message xml:lang="fr">Une authentification est requise pour modifier les logiciels ou les réglages de cet ordinateur : $(command_line)</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/auxi</annotate>
+  </action>
 </policyconfig>

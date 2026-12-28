@@ -10,6 +10,10 @@
 
 // Modules partages avec le centre de controle: l'installateur n'en utilise
 // qu'une partie.
+#[macro_use]
+#[allow(dead_code)]
+#[path = "../lang.rs"]
+mod lang;
 #[allow(dead_code)]
 #[path = "../assistant.rs"]
 mod assistant;

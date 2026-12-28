@@ -24,30 +24,40 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let step = app.assistant_step.min(STEPS - 1);
 
     let header = widgets::header(
-        "Assistant de configuration",
-        format!("Étape {} sur {}", step + 1, STEPS),
+        t!("Assistant de configuration", "Setup assistant"),
+        tf!("Étape {} sur {}", "Step {} of {}", step + 1, STEPS),
         vec![],
     );
 
     let body: Element<Message> = match step {
         0 => intro(),
         1 => question(
-            "Quel navigateur voulez-vous ?",
-            "Un seul sera installé. Vous pourrez en ajouter d'autres plus tard \
-             depuis la page Applications.",
-            radios(&NAVIGATEURS, sel.navigateur, Message::AssistantBrowser, "Aucun pour l'instant"),
+            t!("Quel navigateur voulez-vous ?", "Which browser would you like?"),
+            t!(
+                "Un seul sera installé. Vous pourrez en ajouter d'autres plus tard depuis la \
+                 page Applications.",
+                "Only one will be installed. You can add others later from the Applications page."
+            ),
+            radios(&NAVIGATEURS, sel.navigateur, Message::AssistantBrowser, t!(
+                "Aucun pour l'instant",
+                "None for now"
+            )),
         ),
         2 => question(
-            "Quel lecteur multimédia voulez-vous ?",
-            "Pour vos vidéos et votre musique. Les codecs sont déjà installés: \
-             tout lecteur saura lire les formats courants.",
-            radios(&LECTEURS, sel.lecteur, Message::AssistantPlayer, "Aucun"),
+            t!("Quel lecteur multimédia voulez-vous ?", "Which media player would you like?"),
+            t!(
+                "Pour vos vidéos et votre musique. Les codecs sont déjà installés: tout lecteur \
+                 saura lire les formats courants.",
+                "For your videos and music. The codecs are already installed: any player can \
+                 read the common formats."
+            ),
+            radios(&LECTEURS, sel.lecteur, Message::AssistantPlayer, t!("Aucun", "None")),
         ),
         3 => profil(sel),
         4 => question(
-            "Outils de vie privée",
-            "Proposés par AuxiNux, cochés d'avance. Décochez ceux dont vous ne \
-             voulez pas.",
+            t!("Outils de vie privée", "Privacy tools"),
+            t!("Proposés par AuxiNux, cochés d'avance. Décochez ceux dont vous ne \
+             voulez pas.", "Suggested by AuxiNux, ticked in advance. Untick the ones you do not want."),
             checkboxes(
                 VIE_PRIVEE.iter().copied().zip(sel.vie_privee.iter().copied()),
                 Message::AssistantPrivacy,
@@ -61,27 +71,30 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let idle = !app.op_running();
     let mut nav = widget::Row::new().spacing(8).align_y(iced::Alignment::Center);
     nav = nav.push(
-        widget::button::text("Passer l'assistant")
+        widget::button::text(t!("Passer l'assistant", "Skip the assistant"))
             .on_press_maybe(idle.then_some(Message::AssistantSkip)),
     );
     nav = nav.push(widget::Space::new().width(iced::Length::Fill));
     if step > 0 {
         nav = nav.push(
-            widget::button::standard("Précédent")
+            widget::button::standard(t!("Précédent", "Previous"))
                 .on_press_maybe(idle.then_some(Message::AssistantBack)),
         );
     }
     if step + 1 < STEPS {
         nav = nav.push(
-            widget::button::suggested(if step == 0 { "Commencer" } else { "Suivant" })
+            widget::button::suggested(if step == 0 { t!(
+                "Commencer",
+                "Start"
+            ) } else { t!("Suivant", "Next") })
                 .on_press(Message::AssistantNext),
         );
     } else {
         nav = nav.push(
             widget::button::suggested(if app.assistant_installing {
-                "Installation en cours…"
+                t!("Installation en cours…", "Installing…")
             } else {
-                "Installer"
+                t!("Installer", "Install")
             })
             .on_press_maybe(idle.then_some(Message::AssistantInstall)),
         );
@@ -121,35 +134,54 @@ fn intro<'a>() -> Element<'a, Message> {
     // Edition ARM: pas de couche Windows (Wine x86 indisponible), on ne la
     // promet pas.
     let socle = if assistant::couche_windows() {
-        "Votre système est installé avec le strict nécessaire: le bureau \
-         AuxiNux Shell, l'éditeur AuxiText, le catalogue AuxiPak, quelques \
-         outils de KDE (lecteur PDF Okular, images, captures) et de quoi \
-         faire tourner les applications Windows (Wine). La suite \
-         bureautique LibreOffice et Bottles s'ajoutent à votre choix. \
-         KDE Plasma s'installe depuis Réglages."
+        t!(
+            "Votre système est installé avec le strict nécessaire: le bureau AuxiNux Shell, \
+             l'éditeur AuxiText, le catalogue AuxiPak, quelques outils de KDE (lecteur PDF \
+             Okular, images, captures). Ouvrez un programme Windows (.exe, .msi): ce qu'il faut \
+             pour l'exécuter s'installe à ce moment-là. La suite bureautique LibreOffice et Bottles s'ajoutent à votre choix. KDE Plasma \
+             s'installe depuis Réglages.",
+            "Your system is installed with the bare minimum: the AuxiNux Shell desktop, the \
+             AuxiText editor, the AuxiPak catalogue, a few KDE tools (Okular PDF reader, \
+             pictures, screenshots). Open a Windows program (.exe, .msi): what it needs to run is \
+             installed at that moment. The LibreOffice suite and Bottles are added to your choices. KDE Plasma can be \
+             installed from Settings."
+        )
     } else {
-        "Votre système est installé avec le strict nécessaire: le bureau \
-         AuxiNux Shell, l'éditeur AuxiText, le catalogue AuxiPak et \
-         quelques outils de KDE (lecteur PDF Okular, images, captures). La \
-         suite bureautique LibreOffice s'ajoute à votre choix. KDE Plasma \
-         s'installe depuis Réglages."
+        t!(
+            "Votre système est installé avec le strict nécessaire: le bureau AuxiNux Shell, \
+             l'éditeur AuxiText, le catalogue AuxiPak et quelques outils de KDE (lecteur PDF \
+             Okular, images, captures). La suite bureautique LibreOffice s'ajoute à votre choix. \
+             KDE Plasma s'installe depuis Réglages.",
+            "Your system is installed with the bare minimum: the AuxiNux Shell desktop, the \
+             AuxiText editor, the AuxiPak catalogue and a few KDE tools (Okular PDF reader, \
+             pictures, screenshots). The LibreOffice suite is added to your choices. KDE Plasma \
+             can be installed from Settings."
+        )
     };
     card(
         widget::Column::new()
             .spacing(12)
-            .push(widget::text::title3("Bienvenue dans AuxiNux OS"))
+            .push(widget::text::title3(t!("Bienvenue dans AuxiNux OS", "Welcome to AuxiNux OS")))
             .push(widget::text::body(socle))
             .push(widget::text::body(
-                "Aucune autre application n'a été choisie à votre place. Cet \
-                 assistant vous demande ce que vous voulez: navigateur, \
-                 lecteur multimédia, et des applications selon l'usage que \
-                 vous faites de votre ordinateur.",
+                t!(
+                    "Aucune autre application n'a été choisie à votre place. Cet assistant vous \
+                     demande ce que vous voulez: navigateur, lecteur multimédia, et des \
+                     applications selon l'usage que vous faites de votre ordinateur.",
+                    "No other application was chosen for you. This assistant asks what you want: \
+                     browser, media player, and applications that match the way you use your \
+                     computer."
+                ),
             ))
             .push(widget::text::caption(
-                "Rien n'est installé avant le dernier écran, qui récapitule vos \
-                 choix. Une connexion Internet est nécessaire. Vous pourrez \
-                 relancer cet assistant à tout moment depuis le centre de \
-                 contrôle, dans Réglages.",
+                t!(
+                    "Rien n'est installé avant le dernier écran, qui récapitule vos choix. Une \
+                     connexion Internet est nécessaire. Vous pourrez relancer cet assistant à \
+                     tout moment depuis le centre de contrôle, dans Réglages.",
+                    "Nothing is installed before the last screen, which sums up your choices. An \
+                     Internet connection is required. You can run this assistant again at any \
+                     time from the control center, in Settings."
+                ),
             )),
     )
 }
@@ -158,7 +190,7 @@ fn entry_label<'a>(entry: &Entry) -> Element<'a, Message> {
     widget::Column::new()
         .spacing(2)
         .push(widget::text::body(entry.name))
-        .push(widget::text::caption(entry.summary))
+        .push(widget::text::caption(entry.summary.get()))
         .into()
 }
 
@@ -216,14 +248,21 @@ fn profil(sel: &assistant::Selection) -> Element<'_, Message> {
     card(
         widget::Column::new()
             .spacing(12)
-            .push(widget::text::title4("À quoi servira surtout cet ordinateur ?"))
+            .push(widget::text::title4(t!(
+                "À quoi servira surtout cet ordinateur ?",
+                "What will this computer mainly be used for?"
+            )))
             .push(widget::text::body(
-                "Le profil règle le système pour cet usage, et propose des \
-                 applications. Il se change ensuite dans Réglages.",
+                t!(
+                    "Le profil règle le système pour cet usage, et propose des applications. Il \
+                     se change ensuite dans Réglages.",
+                    "The profile tunes the system for that use, and suggests applications. It \
+                     can be changed later in Settings."
+                ),
             ))
             .push(profiles)
             .push(widget::text::caption(effect))
-            .push(widget::text::heading("Applications suggérées"))
+            .push(widget::text::heading(t!("Applications suggérées", "Suggested applications")))
             .push(checkboxes(
                 sel.profil
                     .suggestions()
@@ -241,7 +280,10 @@ fn recap(app: &App) -> Element<'_, Message> {
     for entry in sel.applications() {
         let origin = match entry.source {
             assistant::Source::Flatpak => "Flatpak (Flathub)",
-            assistant::Source::BraveOrigin => "Dépôt officiel de Brave",
+            assistant::Source::BraveOrigin => t!(
+                "Dépôt officiel de Brave",
+                "Official Brave repository"
+            ),
         };
         list = list.push(
             widget::Row::new()
@@ -254,21 +296,30 @@ fn recap(app: &App) -> Element<'_, Message> {
     card(
         widget::Column::new()
             .spacing(12)
-            .push(widget::text::title4("Récapitulatif"))
-            .push(widget::text::body(format!(
+            .push(widget::text::title4(t!("Récapitulatif", "Summary")))
+            .push(widget::text::body(tf!(
                 "Profil d'usage: {}. Ces applications vont être installées:",
+                "Usage profile: {}. These applications will be installed:",
                 sel.profil.label()
             )))
             .push(list)
             .push(widget::text::caption(if assistant::couche_windows() {
-                "Bottles est toujours installé: c'est lui qui fait tourner les \
-                 applications Windows exigeantes. Une seule autorisation vous sera \
-                 demandée pour l'ensemble. L'installation peut prendre plusieurs \
-                 minutes; vous pouvez suivre le détail ci-dessous."
+                t!(
+                    "Bottles est toujours installé: c'est lui qui fait tourner les applications \
+                     Windows exigeantes. Une seule autorisation vous sera demandée pour \
+                     l'ensemble. L'installation peut prendre plusieurs minutes; vous pouvez \
+                     suivre le détail ci-dessous.",
+                    "Bottles is always installed: it runs demanding Windows applications. A \
+                     single authorisation will be requested for everything. Installation may \
+                     take several minutes; you can follow the details below."
+                )
             } else {
-                "Une seule autorisation vous sera demandée pour l'ensemble. \
-                 L'installation peut prendre plusieurs minutes; vous pouvez \
-                 suivre le détail ci-dessous."
+                t!(
+                    "Une seule autorisation vous sera demandée pour l'ensemble. L'installation \
+                     peut prendre plusieurs minutes; vous pouvez suivre le détail ci-dessous.",
+                    "A single authorisation will be requested for everything. Installation may \
+                     take several minutes; you can follow the details below."
+                )
             })),
     )
 }
@@ -282,8 +333,11 @@ fn fin<'a>(app: &'a App, bilan: &'a assistant::Bilan) -> Element<'a, Message> {
     let partiel = !bilan.ok && !bilan.installees.is_empty();
 
     let header = widgets::header(
-        "Assistant de configuration",
-        if bilan.ok { "Terminé" } else { "Terminé, avec des erreurs" },
+        t!("Assistant de configuration", "Setup assistant"),
+        if bilan.ok { t!(
+            "Terminé",
+            "Finished"
+        ) } else { t!("Terminé, avec des erreurs", "Finished, with errors") },
         vec![],
     );
 
@@ -292,7 +346,7 @@ fn fin<'a>(app: &'a App, bilan: &'a assistant::Bilan) -> Element<'a, Message> {
         // d'un bloc et s'affiche en forme pleine.
         (
             crate::ui::icon("emblem-ok-symbolic", &["state-ok-symbolic", "object-select-symbolic"]),
-            "Tout est installé !",
+            t!("Tout est installé !", "Everything is installed!"),
         )
     } else if partiel {
         (
@@ -300,12 +354,12 @@ fn fin<'a>(app: &'a App, bilan: &'a assistant::Bilan) -> Element<'a, Message> {
                 "dialog-warning-symbolic",
                 &["state-warning-symbolic", "messagebox_warning-symbolic"],
             ),
-            "Installation terminée, avec des erreurs",
+            t!("Installation terminée, avec des erreurs", "Installation finished, with errors"),
         )
     } else {
         (
             crate::ui::icon("dialog-error-symbolic", &["state-error-symbolic"]),
-            "L'installation n'a pas abouti",
+            t!("L'installation n'a pas abouti", "The installation did not succeed"),
         )
     };
 
@@ -319,46 +373,56 @@ fn fin<'a>(app: &'a App, bilan: &'a assistant::Bilan) -> Element<'a, Message> {
 
     if !bilan.installees.is_empty() {
         col = col.push(widget::text::heading(if bilan.ok {
-            "Vos applications sont prêtes:"
+            t!("Vos applications sont prêtes:", "Your applications are ready:")
         } else {
-            "Installées:"
+            t!("Installées:", "Installed:")
         }));
         col = col.push(liste(&bilan.installees));
     }
     if !bilan.echecs.is_empty() {
         col = col.push(widget::text::heading(if partiel {
-            "Non installées:"
+            t!("Non installées:", "Not installed:")
         } else {
-            "Aucune application n'a été installée:"
+            t!("Aucune application n'a été installée:", "No application was installed:")
         }));
         col = col.push(liste(&bilan.echecs));
     }
     if bilan.profil_echoue {
-        col = col.push(widget::text::body(format!(
+        col = col.push(widget::text::body(tf!(
             "Le profil d'usage « {} » n'a pas pu être appliqué.",
+            "The usage profile “{}” could not be applied.",
             app.selection.profil.label()
         )));
     }
 
     if bilan.ok {
         col = col.push(widget::text::caption(
-            "Elles sont dans le menu des applications. Pour en ajouter d'autres, \
-             ouvrez la page Applications. L'assistant reste disponible ici à tout \
-             moment.",
+            t!(
+                "Elles sont dans le menu des applications. Pour en ajouter d'autres, ouvrez la \
+                 page Applications. L'assistant reste disponible ici à tout moment.",
+                "They are in the applications menu. To add others, open the Applications page. \
+                 The assistant remains available in Settings at any time."
+            ),
         ));
     } else {
         // La cause est ecrite ICI, et pas seulement dans le panneau
         // d'operation: celui-ci se ferme, la page finale reste.
         if !bilan.message.is_empty() {
             col = col
-                .push(widget::text::heading("Cause signalée:"))
+                .push(widget::text::heading(t!("Cause signalée:", "Reported cause:")))
                 .push(widget::text::monotext(bilan.message.clone()));
         }
         col = col.push(widget::text::caption(
-            "« Réessayer » relance l'installation de votre sélection; vérifiez \
-             d'abord la connexion Internet. Le journal complet est dans le panneau \
-             ci-dessous (« Voir le détail »). Tant que l'installation n'a pas \
-             réussi, l'assistant se rouvrira à la prochaine session.",
+            t!(
+                "« Réessayer » relance l'installation de votre sélection; vérifiez d'abord la \
+                 connexion Internet. Le journal complet est dans le panneau ci-dessous (« Voir \
+                 le détail »). Tant que l'installation n'a pas réussi, l'assistant se rouvrira à \
+                 la prochaine session.",
+                "“Try again” restarts the installation of your selection; check the Internet \
+                 connection first. The full log is in the panel below (“Show details”). As long \
+                 as the installation has not succeeded, the assistant will open again at the \
+                 next session."
+            ),
         ));
     }
 
@@ -366,12 +430,15 @@ fn fin<'a>(app: &'a App, bilan: &'a assistant::Bilan) -> Element<'a, Message> {
     nav = nav.push(widget::Space::new().width(iced::Length::Fill));
     if !bilan.ok {
         nav = nav.push(
-            widget::button::standard("Réessayer")
+            widget::button::standard(t!("Réessayer", "Try again"))
                 .on_press_maybe(idle.then_some(Message::AssistantInstall)),
         );
     }
     nav = nav.push(
-        widget::button::suggested(if bilan.ok { "Terminer" } else { "Fermer l'assistant" })
+        widget::button::suggested(if bilan.ok { t!(
+            "Terminer",
+            "Finish"
+        ) } else { t!("Fermer l'assistant", "Close the assistant") })
             .on_press_maybe(idle.then_some(Message::AssistantFinish)),
     );
 

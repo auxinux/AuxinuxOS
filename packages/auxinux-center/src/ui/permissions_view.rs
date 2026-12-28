@@ -13,18 +13,33 @@ use crate::ui::{widgets, App, Loading, Message};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     match &app.permissions {
-        Loading::Idle | Loading::Busy => widgets::loading("Lecture des applications Flatpak…", ""),
-        Loading::Ready(Err(reason)) => widgets::empty("Lecture des permissions impossible", reason),
+        Loading::Idle | Loading::Busy => widgets::loading(t!(
+            "Lecture des applications Flatpak…",
+            "Reading Flatpak applications…"
+        ), ""),
+        Loading::Ready(Err(reason)) => widgets::empty(t!(
+            "Lecture des permissions impossible",
+            "The permissions could not be read"
+        ), reason),
         Loading::Ready(Ok(list)) if list.is_empty() => widgets::empty(
-            "Aucune application Flatpak installée",
-            "Les applications installées depuis Flathub apparaîtront ici.",
+            t!("Aucune application Flatpak installée", "No Flatpak application installed"),
+            t!(
+                "Les applications installées depuis Flathub apparaîtront ici.",
+                "Applications installed from Flathub will appear here."
+            ),
         ),
         Loading::Ready(Ok(list)) => {
             let mut col = widget::Column::new().spacing(8).push(widget::text::caption(
-                "Une application Flatpak est isolée du système: elle n'accède qu'à \
-                 ce qui est permis ici. Retirer une permission peut l'empêcher de \
-                 fonctionner; « Rétablir » rend celles que ses auteurs ont prévues. \
-                 Ces réglages ne valent que pour votre compte.",
+                t!(
+                    "Une application Flatpak est isolée du système: elle n'accède qu'à ce qui \
+                     est permis ici. Retirer une permission peut l'empêcher de fonctionner; « \
+                     Rétablir » rend celles que ses auteurs ont prévues. Ces réglages ne valent \
+                     que pour votre compte.",
+                    "A Flatpak application is isolated from the system: it only has access to \
+                     what is allowed here. Removing a permission may stop it from working; \
+                     “Reset” brings back those its authors intended. These settings only apply \
+                     to your account."
+                ),
             ));
             for entry in list {
                 col = col.push(card(app, entry));
@@ -48,7 +63,7 @@ fn card<'a>(app: &'a App, entry: &'a AppPerms) -> Element<'a, Message> {
         );
     if entry.overridden {
         head = head.push(
-            widget::button::text("Rétablir")
+            widget::button::text(t!("Rétablir", "Reset"))
                 .on_press_maybe(idle.then(|| Message::PermissionsReset(entry.id.clone()))),
         );
     }
@@ -67,8 +82,8 @@ fn card<'a>(app: &'a App, entry: &'a AppPerms) -> Element<'a, Message> {
                 .push(
                     widget::Column::new()
                         .width(iced::Length::Fill)
-                        .push(widget::text::body(perm.label))
-                        .push(widget::text::caption(perm.detail)),
+                        .push(widget::text::body(perm.label.get()))
+                        .push(widget::text::caption(perm.detail.get())),
                 )
                 .push(toggler),
         );

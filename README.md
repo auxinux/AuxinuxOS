@@ -1,15 +1,14 @@
 # AuxiNuxOS
 
 Distribution Linux de bureau basée sur Debian 13 (Trixie), avec le bureau
-**KDE Plasma** sous Wayland et le noyau `kernel-auxinuxos` fourni par les dépôts
+**AuxiNux Shell** sous Wayland (KDE Plasma s'installe à la demande) et le noyau `kernel-auxinuxos` fourni par les dépôts
 AuxiNux. Trois usages assumés : **bureautique, multimédia, jeu** — le noyau est
 construit pour les trois, et le [profil d'usage](docs/profils-usage.md) règle le
 reste.
 
-L'installation se fait par Calamares en 0.2.0 ; son remplacement par un
-installateur maison est le chantier suivant. Le
-[contrôle de configuration requise](docs/configuration-requise.md), lui, est
-déjà là et bloque une installation sous le minimum.
+L'installation se fait avec l'installateur maison « Install NOW ». Le
+[contrôle de configuration requise](docs/configuration-requise.md) bloque une
+installation sous le minimum.
 
 > **Secure Boot doit être désactivé** dans le micrologiciel de la machine avant
 > de démarrer sur AuxiNuxOS. Le noyau `kernel-auxinuxos` est compilé par le
@@ -18,14 +17,11 @@ déjà là et bloque une installation sous le minimum.
 > est assumé pour l'instant — voir
 > [les limites connues](docs/limitations.md#secure-boot).
 
-Dépôt : https://git.auxinux.ca/Auxinux/AuxinuxOS.git
-
 ## État
 
-**0.2.0 en développement.** La 0.1-BETA publiée utilisait le bureau COSMIC et
-Calamares ; les deux sont abandonnés en 0.2.0 (décision du 2026-09-12). La
-migration vers Plasma et l'installateur maison est en cours, aucune ISO 0.2.0
-n'a encore été construite. Voir [les limites connues](docs/limitations.md).
+**0.7.1**, publiée le 2026-12-28. Les
+versions, leurs dates et leur suivi sont dans [`cycle.md`](cycle.md). Voir aussi
+[les limites connues](docs/limitations.md).
 
 ## Composants
 

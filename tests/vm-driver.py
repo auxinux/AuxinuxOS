@@ -25,6 +25,7 @@ clavier USB (la machine virt n'a pas de clavier PS/2). Defaut: amd64, inchange.
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -104,13 +105,17 @@ def keys_of(combo):
 
 def screen_size(q, tmp):
     q.cmd("screendump", filename=tmp, format="png")
-    from PIL import Image
+    # Taille lue dans l'en-tete PNG (IHDR): PIL manquait sur homedev, et chaque
+    # clic du banc echouait (2026-12-15, 2026-12-18).
     for _ in range(50):
         try:
-            with Image.open(tmp) as im:
-                return im.size
-        except Exception:
-            time.sleep(0.1)
+            with open(tmp, "rb") as f:
+                head = f.read(24)
+            if len(head) == 24 and head[12:16] == b"IHDR":
+                return struct.unpack(">II", head[16:24])
+        except OSError:
+            pass
+        time.sleep(0.1)
     raise RuntimeError("capture illisible")
 
 

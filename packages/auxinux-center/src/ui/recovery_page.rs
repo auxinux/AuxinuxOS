@@ -16,47 +16,62 @@ const VISIBLES: usize = 5;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let header = widgets::header(
-        "Restauration",
-        "Revenir à un état antérieur du système",
-        vec![widget::button::standard("Actualiser")
+        t!("Restauration", "Restore"),
+        t!("Revenir à un état antérieur du système", "Go back to an earlier state of the system"),
+        vec![widget::button::standard(t!("Actualiser", "Refresh"))
             .on_press(Message::RefreshRecovery)
             .into()],
     );
 
     let body: Element<Message> = match &app.recovery {
-        Loading::Idle | Loading::Busy => widgets::busy("Lecture des points de restauration…"),
+        Loading::Idle | Loading::Busy => widgets::busy(t!(
+            "Lecture des points de restauration…",
+            "Reading restore points…"
+        )),
         Loading::Ready(state) if !state.available => widget::container(
             widget::Column::new()
                 .spacing(8)
                 .align_x(iced::Alignment::Center)
-                .push(widget::text::title4("Restauration indisponible"))
+                .push(widget::text::title4(t!("Restauration indisponible", "Restore unavailable")))
                 .push(widget::text::body(state.reason.clone()))
                 .push(widget::text::caption(
-                    "La restauration exige une installation sur BTRFS. Elle ne peut pas \
-                     être activée après coup sur un système installé en ext4.",
+                    t!(
+                        "La restauration exige une installation sur BTRFS. Elle ne peut pas être \
+                         activée après coup sur un système installé en ext4.",
+                        "Restoring requires an installation on BTRFS. It cannot be enabled \
+                         afterwards on a system installed on ext4."
+                    ),
                 )),
         )
         .center_x(iced::Length::Fill)
         .padding(40)
         .into(),
         Loading::Ready(state) if state.snapshots.is_empty() => widgets::empty(
-            "Aucun point de restauration",
-            "Créez-en un maintenant: c'est la sauvegarde à laquelle vous reviendrez \
-             si une mise à jour tourne mal.",
+            t!("Aucun point de restauration", "No restore point"),
+            t!(
+                "Créez-en un maintenant: c'est la sauvegarde à laquelle vous reviendrez si une \
+                 mise à jour tourne mal.",
+                "Create one now: it is the backup you will go back to if an update goes wrong."
+            ),
         ),
         Loading::Ready(state) => {
             let points = crate::recovery::points(&state.snapshots);
             let mut col = widget::Column::new().spacing(8).push(widget::text::caption(
-                "En cas de problème, choisissez le point le plus récent d'AVANT le \
-                 problème. Vos fichiers personnels ne sont jamais touchés.",
+                t!(
+                    "En cas de problème, choisissez le point le plus récent d'AVANT le problème. \
+                     Vos fichiers personnels ne sont jamais touchés.",
+                    "If something goes wrong, choose the most recent point from BEFORE the \
+                     problem. Your personal files are never touched."
+                ),
             ));
             // L'espace qui reste, et comment en regagner: supprimer les points
             // dont on n'a plus besoin (snapper fait aussi le menage seul).
             if let Some(espace) = state.espace {
-                col = col.push(widget::text::caption(format!(
-                    "Disque du système: {}. Supprimer un point dont vous n'avez \
-                     plus besoin libère sa place; les plus anciens sont aussi \
-                     retirés automatiquement.",
+                col = col.push(widget::text::caption(tf!(
+                    "Disque du système: {}. Supprimer un point dont vous n'avez plus besoin \
+                     libère sa place; les plus anciens sont aussi retirés automatiquement.",
+                    "System disk: {}. Deleting a point you no longer need frees its space; the \
+                     oldest ones are also removed automatically.",
                     crate::recovery::espace_lisible(espace)
                 )));
             }
@@ -71,9 +86,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
             if caches > 0 {
                 col = col.push(
                     widget::button::text(if app.recovery_show_all {
-                        "Afficher seulement les plus récents".to_string()
+                        t!(
+                            "Afficher seulement les plus récents",
+                            "Show only the most recent"
+                        ).to_string()
                     } else {
-                        format!("Afficher les {caches} autres points")
+                        tf!("Afficher les {caches} autres points", "Show the {caches} other points")
                     })
                     .on_press(Message::ToggleAllSnapshots),
                 );
@@ -110,21 +128,27 @@ fn temporary_card(app: &App, number: u32) -> Element<'_, Message> {
             crate::recovery::points(&s.snapshots)
                 .into_iter()
                 .find(|p| p.number == number)
-                .map(|p| format!("« {} » du {}", p.titre, p.date))
+                .map(|p| tf!("« {} » du {}", "“{}” from {}", p.titre, p.date))
         })
-        .unwrap_or_else(|| format!("n° {number}"));
+        .unwrap_or_else(|| tf!("n° {number}", "no. {number}"));
 
     let action: Element<Message> = if app.pending_rollback == Some(number) {
         widget::Row::new()
             .spacing(8)
             .push(
-                widget::button::destructive("Confirmer: garder cet état")
+                widget::button::destructive(t!(
+                    "Confirmer: garder cet état",
+                    "Confirm: keep this state"
+                ))
                     .on_press(Message::Rollback(number)),
             )
-            .push(widget::button::standard("Annuler").on_press(Message::ConfirmRollback(None)))
+            .push(widget::button::standard(t!(
+                "Annuler",
+                "Cancel"
+            )).on_press(Message::ConfirmRollback(None)))
             .into()
     } else {
-        widget::button::suggested("Garder cet état définitivement")
+        widget::button::suggested(t!("Garder cet état définitivement", "Keep this state for good"))
             .on_press(Message::ConfirmRollback(Some(number)))
             .into()
     };
@@ -132,16 +156,26 @@ fn temporary_card(app: &App, number: u32) -> Element<'_, Message> {
     widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Vous utilisez un point de restauration, temporairement"))
-            .push(widget::text::body(format!(
-                "Le système a démarré sur le point {titre}, choisi dans le menu de \
-                 démarrage. Rien n'est encore restauré: ce que vous faites maintenant \
-                 sera perdu au prochain redémarrage."
+            .push(widget::text::heading(t!(
+                "Vous utilisez un point de restauration, temporairement",
+                "You are using a restore point, temporarily"
+            )))
+            .push(widget::text::body(tf!(
+                "Le système a démarré sur le point {titre}, choisi dans le menu de démarrage. \
+                 Rien n'est encore restauré: ce que vous faites maintenant sera perdu au \
+                 prochain redémarrage.",
+                "The system started on point {titre}, chosen in the boot menu. Nothing has been \
+                 restored yet: what you do now will be lost at the next restart."
             )))
             .push(widget::text::caption(
-                "Si tout fonctionne, gardez cet état: il remplacera le système au \
-                 prochain redémarrage (l'ancien est conservé, et vos fichiers \
-                 personnels ne sont pas touchés). Sinon, redémarrez normalement.",
+                t!(
+                    "Si tout fonctionne, gardez cet état: il remplacera le système au prochain \
+                     redémarrage (l'ancien est conservé, et vos fichiers personnels ne sont pas \
+                     touchés). Sinon, redémarrez normalement.",
+                    "If everything works, keep this state: it will replace the system at the \
+                     next restart (the old one is kept, and your personal files are not \
+                     touched). Otherwise, restart normally."
+                ),
             ))
             .push(action),
     )
@@ -155,10 +189,14 @@ fn create_card(app: &App) -> Element<'_, Message> {
     widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Créer un point de restauration"))
+            .push(widget::text::heading(t!("Créer un point de restauration", "Create a restore point")))
             .push(widget::text::caption(
-                "Utile avant une manipulation risquée. Un point est déjà créé \
-                 automatiquement avant chaque installation ou mise à jour de paquets.",
+                t!(
+                    "Utile avant une manipulation risquée. Un point est déjà créé \
+                     automatiquement avant chaque installation ou mise à jour de paquets.",
+                    "Useful before a risky change. A point is already created automatically \
+                     before each installation or package update."
+                ),
             ))
             .push(
                 widget::Row::new()
@@ -166,7 +204,10 @@ fn create_card(app: &App) -> Element<'_, Message> {
                     .align_y(iced::Alignment::Center)
                     .push(
                         widget::text_input(
-                            "Description (ex. « avant essai pilote graphique »)",
+                            t!(
+                                "Description (ex. « avant essai pilote graphique »)",
+                                "Description (e.g. “before trying a graphics driver”)"
+                            ),
                             &app.snapshot_description,
                         )
                         .on_input(Message::SnapshotDescription)
@@ -174,7 +215,7 @@ fn create_card(app: &App) -> Element<'_, Message> {
                         .width(iced::Length::Fill),
                     )
                     .push(
-                        widget::button::suggested("Créer")
+                        widget::button::suggested(t!("Créer", "Create"))
                             .on_press(Message::CreateSnapshot),
                     ),
             ),
@@ -187,10 +228,19 @@ fn create_card(app: &App) -> Element<'_, Message> {
 
 fn point_card(app: &App, point: Point) -> Element<'_, Message> {
     let origine = match point.origine {
-        Origine::Installation => "Le système tel qu'il était juste après l'installation",
-        Origine::AvantModification => "Posé automatiquement avant une modification des logiciels",
-        Origine::Quotidien => "Sauvegarde automatique, une par jour",
-        Origine::Manuel => "Créé par vous",
+        Origine::Installation => t!(
+            "Le système tel qu'il était juste après l'installation",
+            "The system as it was right after installation"
+        ),
+        Origine::AvantModification => t!(
+            "Posé automatiquement avant une modification des logiciels",
+            "Created automatically before a software change"
+        ),
+        Origine::Quotidien => t!(
+            "Sauvegarde automatique, une par jour",
+            "Automatic backup, one per day"
+        ),
+        Origine::Manuel => t!("Créé par vous", "Created by you"),
     };
 
     let info = widget::Column::new()
@@ -209,18 +259,22 @@ fn point_card(app: &App, point: Point) -> Element<'_, Message> {
         widget::Column::new()
             .spacing(6)
             .push(widget::text::caption(
-                "Supprimer ce point? Vous ne pourrez plus revenir à cet état. \
-                 Votre système actuel et vos fichiers ne sont pas modifiés.",
+                t!(
+                    "Supprimer ce point? Vous ne pourrez plus revenir à cet état. Votre système \
+                     actuel et vos fichiers ne sont pas modifiés.",
+                    "Delete this point? You will no longer be able to go back to this state. \
+                     Your current system and your files are not changed."
+                ),
             ))
             .push(
                 widget::Row::new()
                     .spacing(8)
                     .push(
-                        widget::button::destructive("Supprimer ce point")
+                        widget::button::destructive(t!("Supprimer ce point", "Delete this point"))
                             .on_press(Message::DeleteSnapshot(point.number)),
                     )
                     .push(
-                        widget::button::standard("Annuler")
+                        widget::button::standard(t!("Annuler", "Cancel"))
                             .on_press(Message::ConfirmDeleteSnapshot(None)),
                     ),
             )
@@ -229,30 +283,37 @@ fn point_card(app: &App, point: Point) -> Element<'_, Message> {
         widget::Column::new()
             .spacing(6)
             .push(widget::text::caption(
-                "Confirmer? Vos fichiers personnels et vos applications Flatpak \
-                 ne seront pas modifiés. Le système actuel est conservé.",
+                t!(
+                    "Confirmer? Vos fichiers personnels et vos applications Flatpak ne seront \
+                     pas modifiés. Le système actuel est conservé.",
+                    "Confirm? Your personal files and Flatpak applications will not be changed. \
+                     The current system is kept."
+                ),
             ))
             .push(
                 widget::Row::new()
                     .spacing(8)
                     .push(
-                        widget::button::destructive("Restaurer et redémarrer plus tard")
+                        widget::button::destructive(t!(
+                            "Restaurer et redémarrer plus tard",
+                            "Restore and restart later"
+                        ))
                             .on_press(Message::Rollback(point.number)),
                     )
                     .push(
-                        widget::button::standard("Annuler")
+                        widget::button::standard(t!("Annuler", "Cancel"))
                             .on_press(Message::ConfirmRollback(None)),
                     ),
             )
             .into()
     } else {
         let mut row = widget::Row::new().spacing(8).push(
-            widget::button::standard("Restaurer")
+            widget::button::standard(t!("Restaurer", "Restore"))
                 .on_press(Message::ConfirmRollback(Some(point.number))),
         );
         if supprimable {
             row = row.push(
-                widget::button::text("Supprimer")
+                widget::button::text(t!("Supprimer", "Delete"))
                     .on_press(Message::ConfirmDeleteSnapshot(Some(point.number))),
             );
         }

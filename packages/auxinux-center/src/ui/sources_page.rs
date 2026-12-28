@@ -10,24 +10,36 @@ use crate::ui::{widgets, App, Loading, Message};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let header = widgets::header(
-        "Sources de logiciels",
-        "D'où proviennent les applications et les mises à jour",
-        vec![widget::button::standard("Actualiser")
+        t!("Sources de logiciels", "Software sources"),
+        t!(
+            "D'où proviennent les applications et les mises à jour",
+            "Where applications and updates come from"
+        ),
+        vec![widget::button::standard(t!("Actualiser", "Refresh"))
             .on_press(Message::RefreshSources)
             .into()],
     );
 
     let body: Element<Message> = match &app.apt_sources {
-        Loading::Idle | Loading::Busy => widgets::busy("Lecture des dépôts…"),
+        Loading::Idle | Loading::Busy => widgets::busy(t!(
+            "Lecture des dépôts…",
+            "Reading repositories…"
+        )),
         Loading::Ready(sources) => {
             let mut col = widget::Column::new().spacing(16);
 
             // --- Depots APT ---
             let mut apt = widget::Column::new()
                 .spacing(8)
-                .push(widget::text::heading("Dépôts APT (paquets DEB)"));
+                .push(widget::text::heading(t!(
+                    "Dépôts APT (paquets DEB)",
+                    "APT repositories (DEB packages)"
+                )));
             if sources.is_empty() {
-                apt = apt.push(widget::text::caption("Aucun dépôt configuré."));
+                apt = apt.push(widget::text::caption(t!(
+                    "Aucun dépôt configuré.",
+                    "No repository configured."
+                )));
             }
             for source in sources {
                 let mut actions = widget::Row::new()
@@ -40,7 +52,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
                 if source.removable {
                     actions = actions.push(
-                        widget::button::destructive("Retirer")
+                        widget::button::destructive(t!("Retirer", "Remove"))
                             .on_press(Message::RemoveAptSource(source.file.clone())),
                     );
                 }
@@ -55,7 +67,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     )));
                 if !source.removable {
                     info = info.push(widget::text::caption(
-                        "Dépôt système AuxiNux — protégé contre la suppression.",
+                        t!(
+                            "Dépôt système AuxiNux — protégé contre la suppression.",
+                            "AuxiNux system repository — protected against removal."
+                        ),
                     ));
                 }
 
@@ -78,18 +93,23 @@ pub fn view(app: &App) -> Element<'_, Message> {
             let mut presets = widget::Column::new().spacing(8).push(
                 widget::Column::new()
                     .spacing(2)
-                    .push(widget::text::heading("Dépôts connus"))
+                    .push(widget::text::heading(t!("Dépôts connus", "Known repositories")))
                     .push(widget::text::caption(
-                        "Ajout en un clic. La clé de signature est téléchargée depuis le \
-                         domaine officiel de l'éditeur, vérifiée comme clé OpenPGP valide, \
-                         puis épinglée: un changement ultérieur est refusé.",
+                        t!(
+                            "Ajout en un clic. La clé de signature est téléchargée depuis le \
+                             domaine officiel de l'éditeur, vérifiée comme clé OpenPGP valide, \
+                             puis épinglée: un changement ultérieur est refusé.",
+                            "Added in one click. The signing key is downloaded from the \
+                             publisher's official domain, checked as a valid OpenPGP key, then \
+                             pinned: a later change is refused."
+                        ),
                     )),
             );
             for preset in &app.presets {
                 let action: Element<Message> = if preset.installed {
-                    widget::text::caption("Déjà ajouté").into()
+                    widget::text::caption(t!("Déjà ajouté", "Already added")).into()
                 } else {
-                    widget::button::standard("Ajouter")
+                    widget::button::standard(t!("Ajouter", "Add"))
                         .on_press(Message::AddPreset(preset.id.clone()))
                         .into()
                 };
@@ -117,7 +137,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             // --- Remotes Flatpak ---
             let mut remotes = widget::Column::new()
                 .spacing(8)
-                .push(widget::text::heading("Dépôts Flatpak"));
+                .push(widget::text::heading(t!("Dépôts Flatpak", "Flatpak repositories")));
             for remote in &app.remotes {
                 remotes = remotes.push(
                     widget::container(
@@ -161,15 +181,24 @@ fn custom_form(app: &App) -> Element<'_, Message> {
     widget::container(
         widget::Column::new()
             .spacing(8)
-            .push(widget::text::heading("Ajouter un dépôt personnalisé"))
+            .push(widget::text::heading(t!("Ajouter un dépôt personnalisé", "Add a custom repository")))
             .push(widget::text::caption(
-                "Format deb822: Types, URIs et Suites sont obligatoires; Components, \
-                 Architectures, Signed-By et Enabled sont acceptés. Sur une ligne, \
-                 séparez les champs par « / » (comme dans l'exemple): le centre en \
-                 fait un champ par ligne.",
+                t!(
+                    "Format deb822: Types, URIs et Suites sont obligatoires; Components, \
+                     Architectures, Signed-By et Enabled sont acceptés. Sur une ligne, séparez \
+                     les champs par « / » (comme dans l'exemple): le centre en fait un champ par \
+                     ligne.",
+                    "deb822 format: Types, URIs and Suites are required; Components, \
+                     Architectures, Signed-By and Enabled are accepted. On a single line, \
+                     separate the fields with “ / ” (as in the example): the center turns them \
+                     into one field per line."
+                ),
             ))
             .push(
-                widget::text_input("Nom (ex. mon-depot)", &app.custom_name)
+                widget::text_input(t!(
+                    "Nom (ex. mon-depot)",
+                    "Name (e.g. my-repository)"
+                ), &app.custom_name)
                     .on_input(Message::CustomName),
             )
             .push(
@@ -181,13 +210,16 @@ fn custom_form(app: &App) -> Element<'_, Message> {
             )
             .push(
                 widget::text_input(
-                    "URL de la clé GPG (https://…, facultatif)",
+                    t!(
+                        "URL de la clé GPG (https://…, facultatif)",
+                        "URL of the GPG key (https://…, optional)"
+                    ),
                     &app.custom_key_url,
                 )
                 .on_input(Message::CustomKeyUrl),
             )
             .push(
-                widget::button::suggested("Ajouter le dépôt")
+                widget::button::suggested(t!("Ajouter le dépôt", "Add the repository"))
                     .on_press(Message::AddCustomSource),
             ),
     )

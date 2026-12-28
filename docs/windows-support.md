@@ -80,22 +80,28 @@ Tout annuler revient à supprimer ce dossier. `WINEDLLOVERRIDES=mscoree,mshtml=`
 supprime au passage les deux fenêtres d'installation de mono/gecko, qui
 s'ouvrent sinon au premier lancement sans explication.
 
-## Paquets embarqués dans l'ISO
+## Wine s'installe à la demande (depuis la 0.7.1)
 
-| Paquet | Rôle |
-|---|---|
-| `wine`, `winetricks` | Base Wine. Le métapaquet tire wine64 **et** wine32 |
-| `mesa-vulkan-drivers`, `libvulkan1`, `vulkan-tools` | Vulkan — requis par DXVK/VKD3D, donc par Proton |
-| `gamemode` | Bascule le gouverneur CPU et les priorités pendant une partie |
-| `mangohud` | Superposition FPS et températures |
+Wine n'est plus dans l'ISO : 1,8 Go installés et 214 paquets pour qui n'ouvre
+jamais un `.exe`. Les fichiers `.exe`, `.msi` et `.lnk` restent associés à
+**Applications Windows**, qui installe ce qui manque avant de lancer le
+programme : environ 350 Mo à télécharger, une seule fois, un seul mot de passe
+(`pkexec auxinux-assistant-apply --windows`).
+
+La liste des paquets est `image-builder/package-lists/couche-windows.txt`,
+livrée par `auxinux-center` dans `/usr/share/auxinux/couche-windows.list` :
+Wine 64 **et** 32 bits (presque tous les installateurs sont des programmes
+32 bits), winetricks, DXVK, polices, bibliothèques d'affichage et Vulkan.
+
+L'architecture **i386** n'est déclarée qu'à ce moment-là. Avant, chaque
+`apt update` téléchargeait 10 Mo d'index pour rien.
+
+Les machines installées avant la 0.7.1 gardent Wine. Restent dans l'image :
+`gamemode`, `libvulkan1` et `vulkan-tools` (Steam et Heroic en Flatpak).
 
 `q4wine` a été **retiré** : son interface est abandonnée en amont et elle
 exposait la gestion brute des préfixes Wine, précisément ce qu'un utilisateur
 non technique ne doit pas manipuler.
-
-L'architecture **i386 est activée** dès le debootstrap. Sans elle, seules les
-applications Windows 64 bits fonctionnent — ce qui exclut une grande partie des
-logiciels anciens, précisément ceux pour lesquels on garde Wine.
 
 ## Limites
 
