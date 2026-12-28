@@ -378,10 +378,9 @@ need_package kdialog "boites de dialogue natives pour les scripts KDE"
 need_exec /usr/bin/auxinux-welcome "premier ecran de la session live"
 if [[ "${ARCH}" == "amd64" ]]; then
   need_exec /usr/bin/auxinux-windows-wizard "ouverture des fichiers .exe"
-  need_package wine32:i386 "Wine ne lancerait aucun programme 32 bits, donc presque aucun installateur Windows"
-  need_package wine64 "Wine ne lancerait aucun programme Windows 64 bits"
-  need_package fonts-wine "textes et menus des programmes Windows flous, polices de remplacement (Tahoma, Marlett)"
-  need_package libxrender1:i386 "installateurs Windows (32 bits) sans texte lisse"
+  need_exec /usr/bin/auxiwine "« Applications Windows » n'ouvrirait pas les .exe et les .msi"
+  need_file /usr/share/applications/ca.auxinux.Windows.Installer.desktop \
+    "aucune application associee aux .exe et aux .msi"
   need_owned /usr/bin/auxinux-windows-wizard auxinux-center "l'assistant des .exe ne recevrait aucun correctif"
 fi
 need_setting /etc/xdg/kiorc '^behaviourOnLaunch=execute$' \
@@ -389,7 +388,7 @@ need_setting /etc/xdg/kiorc '^behaviourOnLaunch=execute$' \
 need_file /etc/skel/Downloads "les telechargements des nouveaux comptes partiraient dans le bac a sable de Firefox"
 need_file /etc/skel/.config/user-dirs.dirs "aucun dossier de telechargement declare pour les nouveaux comptes"
 need_setting /etc/xdg/user-dirs.conf '^enabled=False$' \
-  "xdg-user-dirs (tire par wine32) creerait des dossiers traduits et deplacerait le bureau"
+  "xdg-user-dirs (tire par wine32, installe a la demande) creerait des dossiers traduits et deplacerait le bureau"
 need_file /etc/xdg/autostart/auxinux-user-dirs.desktop "les comptes existants n'auraient jamais leurs dossiers personnels"
 if [[ "${ARCH}" == "amd64" ]]; then
   need_exec /usr/bin/auxinux-windows-setup "installation de la couche Windows et jeux"
@@ -604,13 +603,26 @@ else
 fi
 
 if [[ "${ARCH}" == "amd64" ]]; then
-  echo "-- Couche Windows"
-  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -qx i386; then
-    ok "architecture i386"
+  # Depuis la 0.7.1, Wine n'est plus dans l'image: il s'installe au premier
+  # programme Windows. Ce qui doit y etre, c'est de quoi l'installer.
+  echo "-- Couche Windows (a la demande)"
+  need_file /usr/share/auxinux/couche-windows.list \
+    "« Applications Windows » ne pourrait pas installer Wine: aucun .exe ne s'ouvrirait"
+  need_setting /usr/share/auxinux/couche-windows.list '^wine32:i386$' \
+    "Wine s'installerait sans le 32 bits: presque aucun installateur Windows ne marcherait"
+  need_setting /usr/libexec/auxinux/auxinux-assistant-apply '^ *--windows\) WINDOWS=1' \
+    "l'assistant ne connait pas --windows: Wine ne s'installerait jamais"
+  refuse_package wine "couche Windows a la demande depuis la 0.7.1 (rootfs reutilise: reconstruire avec --force)"
+  if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -q .; then
+    fail "architecture i386 declaree sans Wine — 10 Mo d'index telecharges a chaque mise a jour"
   else
-    fail "architecture i386 — wine32 absent, donc aucune application Windows 32 bits"
+    ok "aucune architecture etrangere"
   fi
-  need_package wine "couche de compatibilite Windows"
+  if sudo grep -rqs '^Architectures:.*i386' "${ROOTFS}/etc/apt/sources.list.d/"; then
+    fail "i386 dans une source APT — l'index i386 serait telecharge a chaque mise a jour"
+  else
+    ok "aucune source i386"
+  fi
 else
   echo "-- Edition ARM (${ARCH}): UEFI seulement, sans couche Windows"
   if sudo env LC_ALL=C chroot "${ROOTFS}" dpkg --print-foreign-architectures 2>/dev/null | grep -q .; then
@@ -651,6 +663,14 @@ fi
 need_exec /usr/lib/auxinux/apt-real/apt-get "le vrai binaire APT est introuvable: auxi ne fonctionnerait pas"
 
 echo "-- Ce qui doit avoir disparu"
+refuse_package locales-all "230 Mo de langues, sorti de l'image en 0.7.1"
+for loc in fr_CA fr_FR en_CA en_US; do
+  if sudo env LC_ALL=C chroot "${ROOTFS}" locale -a 2>/dev/null | grep -qix "${loc}\.utf-\?8"; then
+    ok "langue ${loc}.UTF-8 generee"
+  else
+    fail "langue ${loc}.UTF-8 absente — sans locales-all, rien d'autre ne la fournit"
+  fi
+done
 refuse_package q4wine "interface abandonnee en amont, remplacee par Bottles"
 refuse_package packagekit "chemin vers dpkg parallele, retire de l'image"
 refuse_file /etc/apt/sources.list.d/obs-cosmic.sources "depot tiers OBS, abandonne avec COSMIC"

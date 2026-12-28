@@ -19,7 +19,7 @@ installation sous le minimum.
 
 ## État
 
-**0.7.0**, publiée le 2026-12-16 ; édition courante : 0.7.0+20261218. Les
+**0.7.1**, publiée le 2026-12-28. Les
 versions, leurs dates et leur suivi sont dans [`cycle.md`](cycle.md). Voir aussi
 [les limites connues](docs/limitations.md).
 

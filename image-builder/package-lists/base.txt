@@ -11,8 +11,11 @@ systemd-sysv
 dbus
 sudo
 login
+# Les langues de l'image sont dans overlays/etc/locale.gen (fr_CA, fr_FR, en_CA,
+# en_US), generees a la construction. locales-all (230 Mo, toutes les langues du
+# monde) est sorti de l'image en 0.7.1; une autre langue s'ajoute par
+# `sudo dpkg-reconfigure locales`.
 locales
-locales-all
 # console-setup applique /etc/default/keyboard aux consoles texte (tty1 de la
 # console de secours comprise) et fournit `ckbcomp`. Sans lui, la console reste
 # en QWERTY americain quelle que soit la disposition choisie, et l'apercu du

@@ -27,7 +27,7 @@ else
 fi
 OUTPUT_DIR="${PROJECT_DIR}/image-builder/output"
 WORK_DIR="${AUXINUX_NORMAL_BUILD_DIR:-${DEFAULT_WORK_DIR}}"
-PROFILE="0.7.0-live"
+PROFILE="0.7.1-live"
 FORCE=0
 REUSE_ROOTFS=0
 
@@ -35,7 +35,7 @@ usage() {
   cat <<EOF
 usage: $0 [--work-dir PATH] [--force] [--reuse-rootfs]
 
-Builds AuxiNux OS 0.7.0 live ISO (architecture: ${ARCH}).
+Builds AuxiNux OS 0.7.1 live ISO (architecture: ${ARCH}).
 
 Defaults:
   arch     : ${ARCH} (host architecture, AUXINUX_ARCH to override)
@@ -70,10 +70,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Edition d'AuxiNux OS construite: 0.7.0+AAAAMMJJ[.N]. Fixee UNE fois ici et
+# Edition d'AuxiNux OS construite: 0.7.1+AAAAMMJJ[.N]. Fixee UNE fois ici et
 # exportee: le paquet auxinuxos-release (packages/build-debs.sh) la porte, l'ISO
 # l'enregistre dans /.disk/auxinux-release, et publish-iso.sh en tire le nom
-# publie. Une seconde ISO le meme jour: AUXINUX_RELEASE=0.7.0+AAAAMMJJ.2.
+# publie. Une seconde ISO le meme jour: AUXINUX_RELEASE=0.7.1+AAAAMMJJ.2.
 OS_VERSION="$(sed -n 's/^VERSION="\([^ "]*\).*/\1/p' "${PROJECT_DIR}/packages/release/root/usr/lib/os-release")"
 export AUXINUX_RELEASE="${AUXINUX_RELEASE:-${OS_VERSION}+$(date +%Y%m%d)}"
 echo "==> Edition: ${AUXINUX_RELEASE}"
@@ -160,7 +160,7 @@ WORK_DIR="$(realpath -m -- "${WORK_DIR}")"
 BUILD_DIR="${WORK_DIR}/${PROFILE}"
 ROOTFS_DIR="${BUILD_DIR}/rootfs"
 ISO_ROOT="${BUILD_DIR}/iso-root"
-OUTPUT_ISO="${OUTPUT_DIR}/auxinuxos-0.7.0-${ARCH}.iso"
+OUTPUT_ISO="${OUTPUT_DIR}/auxinuxos-0.7.1-${ARCH}.iso"
 
 if [[ "${FORCE}" -eq 1 && "${REUSE_ROOTFS}" -eq 1 ]]; then
   echo "--force and --reuse-rootfs cannot be used together" >&2
@@ -214,8 +214,6 @@ BOOTSTRAP_LISTS=(
   securite.txt
 )
 # Ces listes ne peuvent PAS etre traitees par mmdebstrap:
-#   - couche-windows.txt contient des paquets :i386, et l'architecture
-#     etrangere n'est garantie qu'apres le `dpkg --add-architecture` ci-dessous;
 #   - auxinux-system.txt (noyau) et applications-auxinux.txt (Shell,
 #     applications AuxiNux) viennent du depot AuxiNux, qui n'existe qu'apres
 #     configure-apt-sources.sh.
@@ -223,10 +221,12 @@ EXTRA_LISTS=(
   auxinux-system.txt
   applications-auxinux.txt
 )
-# La couche Windows (Wine, paquets :i386) n'existe qu'en amd64: Wine n'execute
-# pas de programmes x86 sur arm64.
+# La couche Windows (Wine, paquets :i386) n'est PLUS dans l'image depuis la
+# 0.7.1 (decision d'aporler, 2026-12-28): 1,8 Go installes et 214 paquets pour
+# qui n'ouvre jamais un .exe. « Applications Windows » l'installe au premier
+# programme, d'apres couche-windows.txt (livree par auxinux-center, voir
+# packages/build-debs.sh).
 if [[ "${ARCH}" == "amd64" ]]; then
-  EXTRA_LISTS=(couche-windows.txt "${EXTRA_LISTS[@]}")
   # AuxiNux Virtua Desktop (0.6.0): depot Virtua, amd64 seulement.
   EXTRA_LISTS+=(virtua-desktop.txt)
 fi
@@ -356,21 +356,8 @@ echo "==> Installing AuxiNux kernel and applications"
 # package_csv strips comment and blank lines; a plain `tr '\n' ' '` would feed
 # `#` comment words to apt-get (desktop-base.txt now carries a comment block).
 INSTALL_PACKAGES="$(package_csv "${ALL_PATHS[@]}" | tr ',' ' ')"
-# i386 doit exister AVANT l'installation: le metapaquet `wine` tire wine32, et
-# la couche jeu demande explicitement les bibliotheques Vulkan/GL 32 bits.
-# mmdebstrap ne l'ajoute plus (le miroir ne porte pas i386), donc c'est ICI que
-# l'architecture entre, avec le depot i386 pose par configure-apt-sources.sh
-# juste avant.
-# amd64 seulement: en arm64, pas de couche Windows, donc pas d'i386.
-if [[ "${ARCH}" == "amd64" ]] &&
-   ! sudo chroot "${ROOTFS_DIR}" dpkg --print-foreign-architectures | grep -qx i386; then
-  sudo chroot "${ROOTFS_DIR}" dpkg --add-architecture i386
-fi
-# Mise a jour des index TOUJOURS, et non seulement quand l'architecture vient
-# d'etre ajoutee. Sur un rootfs reutilise ou i386 etait deja declare -- par
-# exemple apres une construction interrompue -- l'ancienne condition sautait
-# cette etape, apt restait sans index i386, et `apt-get install` echouait sur
-# « Unable to locate package libvulkan1:i386 » sans expliquer pourquoi.
+# Mise a jour des index TOUJOURS: sur un rootfs reutilise, ils datent de la
+# construction precedente.
 chroot_apt_get update
 
 # Mise a jour de TOUT le rootfs, pas seulement des paquets des listes.
@@ -695,6 +682,9 @@ for unit in zramswap.service systemd-oomd.service fstrim.timer sddm.service \
     echo "AVERTISSEMENT: activation de ${unit} echouee." >&2
   fi
 done
+# e2scrub (controle des ext4 sur LVM) n'a rien a faire ici: AuxiNux OS
+# s'installe en BTRFS, ou en ext4 sans LVM.
+sudo chroot "${ROOTFS_DIR}" systemctl disable e2scrub_reap.service e2scrub_all.timer >/dev/null 2>&1 || true
 cleanup_chroot_api_filesystems
 
 # APT direct ACTIF par defaut depuis la 0.7.0 (decision d'aporler,
@@ -788,8 +778,11 @@ cp "${INITRD_PATH}" "${ISO_ROOT}/live/initrd.img"
 # pseudo-systemes de fichiers (recrees au demarrage) et le CONTENU de /tmp.
 sudo mkdir -p "${ROOTFS_DIR}/boot/grub"
 sudo install -d -m 1777 "${ROOTFS_DIR}/tmp"
+# zstd 19 par blocs de 1 Mo (0.7.1), et non xz par 128 Ko: un peu plus petit
+# (-2,6 % mesure) et plus rapide a lire (~35 %), donc un live et une
+# installation plus rapides. Le noyau AuxiNux l'a (CONFIG_SQUASHFS_ZSTD=y).
 sudo mksquashfs "${ROOTFS_DIR}" "${ISO_ROOT}/live/filesystem.squashfs" \
-  -noappend -comp xz \
+  -noappend -comp zstd -Xcompression-level 19 -b 1M \
   -wildcards \
   -e 'tmp/*' 'proc/*' 'sys/*' 'dev/*' 'run/*'
 
@@ -811,12 +804,12 @@ cat >"${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
 set timeout=10
 set default=0
 
-menuentry "Installer AuxiNux OS 0.7.0 maintenant  /  Install AuxiNux OS 0.7.0 now" {
+menuentry "Installer AuxiNux OS 0.7.1 maintenant  /  Install AuxiNux OS 0.7.1 now" {
     linux /live/vmlinuz boot=live components username=auxinux hostname=auxinuxos-live pci=noaer pcie_aspm=off quiet splash loglevel=3 systemd.unit=multi-user.target auxinux.install=1
     initrd /live/initrd.img
 }
 
-menuentry "Essayer AuxiNux OS 0.7.0 (bureau live)  /  Try AuxiNux OS 0.7.0 (live desktop)" {
+menuentry "Essayer AuxiNux OS 0.7.1 (bureau live)  /  Try AuxiNux OS 0.7.1 (live desktop)" {
     linux /live/vmlinuz boot=live components username=auxinux hostname=auxinuxos-live pci=noaer pcie_aspm=off quiet splash loglevel=3
     initrd /live/initrd.img
 }
@@ -833,7 +826,7 @@ menuentry "Essayer, copie en memoire  /  Try, copy to RAM (toram)" {
 EOF
 
 cat >"${ISO_ROOT}/README.txt" <<'EOF'
-AuxiNux OS 0.7.0
+AuxiNux OS 0.7.1
 
 Live user: auxinux
 Live password: auxinux

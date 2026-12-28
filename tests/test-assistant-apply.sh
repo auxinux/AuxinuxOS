@@ -115,7 +115,33 @@ bash "${HELPER}" --deb 'sudo-' >/dev/null 2>&1
 check "tiret final refuse (retrait deguise)" "$?" "64"
 check "rien n'a ete execute" "$(wc -l <"${CALLS}" | tr -d ' ')" "0"
 
-echo "== 5. Rien a faire =="
+echo "== 5. Couche Windows a la demande (0.7.1) =="
+reset
+bash "${HELPER}" --windows >/dev/null 2>&1
+check "sans liste (Edition ARM): refuse" "$?" "64"
+cat >"${T}/dpkg" <<STUB
+#!/usr/bin/env bash
+[[ "\$1" == --print-foreign-architectures ]] && { cat "${T}/arch" 2>/dev/null; exit 0; }
+echo "dpkg \$*" >>"${CALLS}"
+echo i386 >"${T}/arch"
+STUB
+chmod +x "${T}/dpkg"
+printf '# commentaire\nwine\nwine32:i386\n' >"${T}/couche-windows.list"
+out="$(bash "${HELPER}" --windows 2>&1)"
+check "code de sortie" "$?" "0"
+check "i386 declaree, PUIS index, PUIS paquets de la liste" "$(paste -sd'|' "${CALLS}")" \
+  "dpkg --add-architecture i386|auxi --yes --progress update --deb|auxi --yes --progress install --deb wine wine32:i386"
+check "une etape annoncee" "$(grep -c '^auxinux-etape:1:1:' <<<"${out}")" "1"
+reset
+bash "${HELPER}" --windows >/dev/null 2>&1
+check "i386 deja declaree: pas redemandee" "$(grep -c '^dpkg' "${CALLS}")" "0"
+reset
+printf 'sudo-\n' >"${T}/couche-windows.list"
+bash "${HELPER}" --windows >/dev/null 2>&1
+check "liste abimee (retrait deguise): refusee" "$?" "64"
+check "rien n'a ete execute" "$(wc -l <"${CALLS}" | tr -d ' ')" "0"
+
+echo "== 6. Rien a faire =="
 reset
 check "sans argument" "$(bash "${HELPER}" 2>&1)" "Rien à installer."
 

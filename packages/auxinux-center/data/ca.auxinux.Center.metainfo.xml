@@ -49,7 +49,8 @@
           applications with their icon, download size and news, and group system
           packages. The whole Center is available in French and English. In an
           AuxiNux Shell session, pages already found in the Shell Settings are
-          no longer repeated.
+          no longer repeated. Wine is no longer part of the system image: it
+          is installed with the first Windows program.
         </p>
       </description>
     </release>

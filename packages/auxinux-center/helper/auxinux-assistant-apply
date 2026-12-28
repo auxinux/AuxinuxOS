@@ -9,12 +9,18 @@
 #
 # Usage:
 #   auxinux-assistant-apply [--profil bureautique|multimedia|gaming]
-#                           [--brave-origin] [--deb PAQUET]... [--flatpak APP_ID]...
+#                           [--brave-origin] [--windows]
+#                           [--deb PAQUET]... [--flatpak APP_ID]...
 #
 # --brave-origin (0.7.0): Brave Origin n'est pas sur Flathub. Le depot
 # officiel de Brave est ecrit a ce moment-la (jamais avant: actif, il ferait
 # contacter Brave a chaque `apt update` chez qui ne l'a pas choisi), avec la
 # cle livree par auxinuxos-release, puis le paquet brave-origin est installe.
+#
+# --windows (0.7.1): la couche Windows (Wine 64 et 32 bits, ses polices et ses
+# bibliotheques), qui n'est plus dans l'image (1,8 Go installes). Demandee par
+# « Applications Windows » au premier .exe ou .msi. Les paquets viennent d'une
+# liste livree par auxinux-center, jamais de l'appelant.
 #
 # Sortie: la sortie de `auxi --yes --progress`, plus une ligne
 #   auxinux-etape:N:TOTAL:LIBELLE
@@ -27,6 +33,8 @@ set -uo pipefail
 
 AUXI="/usr/bin/auxi"
 PROFILE_BIN="/usr/bin/auxinux-profile"
+DPKG="/usr/bin/dpkg"
+WINDOWS_LIST="/usr/share/auxinux/couche-windows.list"
 SOURCES_DIR="/etc/apt/sources.list.d"
 # Nom choisi par Brave dans ses propres instructions (brave.com/linux): qui les
 # suit remplace ce fichier au lieu d'en creer un second, ce qui donnerait deux
@@ -45,6 +53,8 @@ BRAVE_KEYRING="/usr/share/keyrings/auxinux-brave-archive-keyring.gpg"
 if [[ "${EUID}" -ne 0 && -n "${AUXINUX_ASSISTANT_TEST_ROOT:-}" ]]; then
   AUXI="${AUXINUX_ASSISTANT_TEST_ROOT}/auxi"
   PROFILE_BIN="${AUXINUX_ASSISTANT_TEST_ROOT}/auxinux-profile"
+  DPKG="${AUXINUX_ASSISTANT_TEST_ROOT}/dpkg"
+  WINDOWS_LIST="${AUXINUX_ASSISTANT_TEST_ROOT}/couche-windows.list"
   SOURCES_DIR="${AUXINUX_ASSISTANT_TEST_ROOT}/sources.list.d"
   BRAVE_KEYRING="${AUXINUX_ASSISTANT_TEST_ROOT}/brave.gpg"
 fi
@@ -69,6 +79,7 @@ valid_deb() {
 
 PROFIL=""
 BRAVE_ORIGIN=0
+WINDOWS=0
 DEBS=()
 FLATPAKS=()
 while [[ $# -gt 0 ]]; do
@@ -80,6 +91,7 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --brave-origin) BRAVE_ORIGIN=1; shift ;;
+    --windows) WINDOWS=1; shift ;;
     --deb)
       valid_deb "${2:-}" || die "nom de paquet invalide: ${2:-}"
       DEBS+=("$2"); shift 2 ;;
@@ -92,9 +104,20 @@ done
 
 [[ "${BRAVE_ORIGIN}" -eq 1 ]] && DEBS+=("brave-origin")
 
+WINDOWS_DEBS=()
+if [[ "${WINDOWS}" -eq 1 ]]; then
+  [[ -s "${WINDOWS_LIST}" ]] || die "couche Windows indisponible sur cette machine (${WINDOWS_LIST} absent)"
+  while IFS= read -r pkg; do
+    [[ -n "${pkg}" && "${pkg}" != "#"* ]] || continue
+    valid_deb "${pkg}" || die "nom de paquet invalide dans ${WINDOWS_LIST}: ${pkg}"
+    WINDOWS_DEBS+=("${pkg}")
+  done <"${WINDOWS_LIST}"
+fi
+
 TOTAL=0
 [[ -n "${PROFIL}" ]] && TOTAL=$((TOTAL + 1))
 [[ "${#DEBS[@]}" -gt 0 ]] && TOTAL=$((TOTAL + 1))
+[[ "${WINDOWS}" -eq 1 ]] && TOTAL=$((TOTAL + 1))
 TOTAL=$((TOTAL + ${#FLATPAKS[@]}))
 [[ "${TOTAL}" -gt 0 ]] || { echo "Rien à installer."; exit 0; }
 
@@ -156,6 +179,20 @@ if [[ "${#DEBS[@]}" -gt 0 ]]; then
       AUXI_DEB_SYSTEME=1 "${AUXI}" --yes --progress install --deb "${DEBS[@]}" || deb_ok=0
   fi
   [[ "${deb_ok}" -eq 1 ]] || FAILED+=("${DEBS[@]}")
+fi
+
+# Wine demande l'architecture i386, que l'image ne declare plus: sans programme
+# Windows, chaque `apt update` telechargeait 10 Mo d'index pour rien.
+if [[ "${WINDOWS}" -eq 1 ]]; then
+  step "Prise en charge des programmes Windows (Wine)"
+  win_ok=1
+  if ! "${DPKG}" --print-foreign-architectures | grep -qx i386; then
+    "${DPKG}" --add-architecture i386 || win_ok=0
+  fi
+  [[ "${win_ok}" -eq 1 ]] && "${AUXI}" --yes --progress update --deb && \
+    AUXI_DEB_SYSTEME=1 AUXI_SANS_RECOMMANDES=1 \
+      "${AUXI}" --yes --progress install --deb "${WINDOWS_DEBS[@]}" || win_ok=0
+  [[ "${win_ok}" -eq 1 ]] || FAILED+=("Wine")
 fi
 
 # Une application par etape: la barre avance de facon lisible, et un echec

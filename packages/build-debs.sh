@@ -178,6 +178,14 @@ if [[ "${ARCH}" == "amd64" ]]; then
     "${CENTER_ROOT}/usr/bin/auxinux-windows-wizard"
   install -D -m 0644 "${SCRIPT_DIR}/windows-support/auxinux-windows-wizard.desktop" \
     "${CENTER_ROOT}/usr/share/applications/auxinux-windows-wizard.desktop"
+  # Couche Windows a la demande (0.7.1): paquets qu'installe
+  # `auxinux-assistant-apply --windows`. Sa presence dit aussi a « Applications
+  # Windows » (AuxiNux Shell 0.3.37) que Wine peut s'installer d'ici.
+  install -d -m 0755 "${CENTER_ROOT}/usr/share/auxinux"
+  "${SCRIPT_DIR}/../image-builder/scripts/package-names.sh" amd64 \
+    "${SCRIPT_DIR}/../image-builder/package-lists/couche-windows.txt" \
+    >"${CENTER_ROOT}/usr/share/auxinux/couche-windows.list"
+  chmod 0644 "${CENTER_ROOT}/usr/share/auxinux/couche-windows.list"
 fi
 install -D -m 0755 "${SCRIPT_DIR}/user-dirs/auxinux-user-dirs" \
   "${CENTER_ROOT}/usr/lib/auxinux/auxinux-user-dirs"
@@ -296,7 +304,7 @@ NOTES="$(sed -e '/^[[:space:]]*$/d' -e 's/^/ /' "${RELEASE_DIR}/NOUVEAUTES")"
 # tire les applications AuxiNux; la version arm64 seulement ce qui existe en
 # arm64 (les applications y entreront avec leurs paquets arm64).
 REL_DEPENDS="auxi (>= ${VERSION}), auxinux-center (>= ${VERSION}), auxinuxos-agent-update (>= ${VERSION})"
-REL_DEPENDS="${REL_DEPENDS}, kernel-auxinuxos, auxinux-shell (>= 0.3.33)"
+REL_DEPENDS="${REL_DEPENDS}, kernel-auxinuxos, auxinux-shell (>= 0.3.37)"
 # Applications AuxiNux publiees pour les deux architectures (arm64 depuis le
 # 2026-10-26).
 REL_DEPENDS="${REL_DEPENDS}, auxitext, auxipak (>= 1.0.11)"

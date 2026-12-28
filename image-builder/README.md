@@ -25,7 +25,7 @@ Depuis la racine du dépôt, sur l’hôte Linux :
 ./image-builder/build-image.sh --work-dir /mnt/build/Auxinuxos-normal
 ```
 
-La sortie est `image-builder/output/auxinuxos-0.7.0-amd64.iso`, et les paquets
+La sortie est `image-builder/output/auxinuxos-0.7.1-amd64.iso`, et les paquets
 qu'elle contient (`auxi`, `auxinux-center`, `auxinuxos-release` de son édition)
 sont dans `image-builder/output/debs/`. Publication : d'abord ces paquets
 (`packages/publish-debs.sh --dir …/image-builder/output/debs --deploy`), puis
@@ -53,7 +53,7 @@ Le contenu de l’image est décrit par `package-lists/`, et par rien d’autre 
 | `rollback.txt`, `performance.txt` | snapper/grub-btrfs, zram |
 | `codecs-multimedia.txt` | codecs, décodage matériel, audio temps réel |
 | `securite.txt` | pare-feu UFW |
-| `couche-windows.txt` | Wine, Vulkan 64/32 bits, gamemode — pour tout le monde |
+| `couche-windows.txt` | Wine, Vulkan 32 bits — **pas dans l’image** : installée au premier `.exe` (livrée par `auxinux-center`) |
 | `auxinux-system.txt` | noyau `kernel-auxinuxos` |
 | `hors-socle.txt` | ce qui ne doit **pas** être dans l’image (purgé, puis refusé par `check-rootfs.sh`) |
 

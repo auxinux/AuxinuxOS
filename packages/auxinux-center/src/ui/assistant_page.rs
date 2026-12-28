@@ -137,13 +137,13 @@ fn intro<'a>() -> Element<'a, Message> {
         t!(
             "Votre système est installé avec le strict nécessaire: le bureau AuxiNux Shell, \
              l'éditeur AuxiText, le catalogue AuxiPak, quelques outils de KDE (lecteur PDF \
-             Okular, images, captures) et de quoi faire tourner les applications Windows (Wine). \
-             La suite bureautique LibreOffice et Bottles s'ajoutent à votre choix. KDE Plasma \
+             Okular, images, captures). Ouvrez un programme Windows (.exe, .msi): ce qu'il faut \
+             pour l'exécuter s'installe à ce moment-là. La suite bureautique LibreOffice et Bottles s'ajoutent à votre choix. KDE Plasma \
              s'installe depuis Réglages.",
             "Your system is installed with the bare minimum: the AuxiNux Shell desktop, the \
              AuxiText editor, the AuxiPak catalogue, a few KDE tools (Okular PDF reader, \
-             pictures, screenshots) and what it takes to run Windows applications (Wine). The \
-             LibreOffice suite and Bottles are added to your choices. KDE Plasma can be \
+             pictures, screenshots). Open a Windows program (.exe, .msi): what it needs to run is \
+             installed at that moment. The LibreOffice suite and Bottles are added to your choices. KDE Plasma can be \
              installed from Settings."
         )
     } else {

@@ -2459,7 +2459,11 @@ run_install() {
       done
     fi
     require_root_for_deb install "$@"
-    apt_get_exact install -- "${ARGS[@]}"
+    # AUXI_SANS_RECOMMANDES=1 (couche Windows de l'assistant): exactement la
+    # liste de paquets, comme l'image l'installait.
+    local -a rec=()
+    [[ "${AUXI_SANS_RECOMMANDES:-0}" == "1" ]] && rec=(-o "APT::Install-Recommends=0")
+    apt_get_exact "${rec[@]}" install -- "${ARGS[@]}"
   else
     # Flatpak TOUJOURS d'abord; le DEB seulement si aucun Flatpak ne
     # correspond, et seulement si l'installation DEB est activee.

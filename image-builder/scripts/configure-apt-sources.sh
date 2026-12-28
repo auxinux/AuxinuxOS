@@ -117,6 +117,16 @@ sudo chmod 0755 \
 
 sudo chroot "${ROOTFS}" /usr/local/lib/auxinux/install-auxinux-sources-DEB.sh
 
+# PC: i386 n'est plus declaree dans l'image depuis la 0.7.1 (Wine s'installe a
+# la demande). Le script distant ecrit « Architectures: amd64 i386 », et apt
+# telecharge alors l'index i386 (10 Mo) a CHAQUE mise a jour meme si dpkg ne
+# connait pas i386 (mesure le 2026-12-28). Sans la ligne, apt suit les
+# architectures de dpkg: `auxinux-assistant-apply --windows` ajoute i386 et
+# l'index arrive avec elle.
+if [[ "${ARCH}" == "amd64" ]]; then
+  sudo sed -i '/^Architectures:/d' "${ROOTFS}/etc/apt/sources.list.d/auxinux-debian.sources"
+fi
+
 # Edition ARM: correction LOCALE du fichier ecrit par le script distant.
 #
 # Ce script est epingle par son sha256 et ecrit « Architectures: amd64 i386 »

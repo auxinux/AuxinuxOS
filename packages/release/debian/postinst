@@ -29,6 +29,11 @@ case "$1" in
     if [ -z "${2:-}" ] || dpkg --compare-versions "$2" lt 0.7.0~; then
       systemctl enable auxinux-bootcount.service >/dev/null 2>&1 || true
     fi
+    # e2scrub (controle des ext4 sur LVM) n'a rien a faire sur un disque BTRFS
+    # (0.7.1). UNE fois, au passage a la 0.7.1.
+    if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 0.7.1~; then
+      systemctl disable e2scrub_reap.service e2scrub_all.timer >/dev/null 2>&1 || true
+    fi
     # `quiet splash` vient de /etc/default/grub.d/50-auxinux-splash.cfg: le
     # menu de GRUB doit etre regenere pour le prendre. Pas dans le chroot de
     # construction de l'image (aucun /boot/grub: l'installateur le fait).
