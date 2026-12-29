@@ -128,4 +128,22 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/auxi</annotate>
   </action>
+  <!--
+    Reinitialiser AuxiNux OS (0.7.2). Mot de passe demande a CHAQUE fois,
+    jamais garde: une des deux versions efface tous les comptes et tous les
+    fichiers. La ligne de commande affichee dit laquelle (keep ou erase).
+  -->
+  <action id="ca.auxinux.center.reset">
+    <description>Reset AuxiNux OS</description>
+    <description xml:lang="fr">Réinitialiser AuxiNux OS</description>
+    <message>Authentication is required to reset AuxiNux OS (keep = keep the data, erase = erase everything): $(command_line)</message>
+    <message xml:lang="fr">Une authentification est requise pour réinitialiser AuxiNux OS (keep = garder les données, erase = tout effacer) : $(command_line)</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/auxinux/auxinux-reset</annotate>
+  </action>
 </policyconfig>

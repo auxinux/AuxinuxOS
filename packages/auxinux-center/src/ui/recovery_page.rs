@@ -4,10 +4,15 @@
 //! systeme: la restauration demande une confirmation explicite, et l'ecran
 //! rappelle systematiquement que /home n'est jamais touche -- c'est la
 //! premiere crainte exprimee devant ce genre de bouton.
+//!
+//! Depuis la 0.7.2, le bas de la page porte aussi la reinitialisation du
+//! systeme (voir crate::reset), dont une version, elle, efface /home: elle
+//! exige un nouveau compte et une case cochee, jamais un seul clic.
 
 use cosmic::{iced, widget, Element};
 
 use crate::recovery::{Origine, Point};
+use crate::reset::Version;
 use crate::ui::{widgets, App, Loading, Message};
 
 /// Points montres d'emblee. Au-dela, « Afficher les autres »: une longue
@@ -75,12 +80,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     crate::recovery::espace_lisible(espace)
                 )));
             }
+            let supprimables = crate::recovery::supprimables(&points, state.demarre_sur);
+            if !supprimables.is_empty() {
+                col = col.push(selection_bar(app, supprimables.len()));
+            }
+            let recent = points.iter().find(|p| p.origine != Origine::Installation).map(|p| p.number);
+            let original = points.iter().any(|p| p.origine == Origine::Installation);
             let caches = points.len().saturating_sub(VISIBLES);
             for (i, point) in points.into_iter().enumerate() {
                 // L'etat d'origine reste toujours visible: c'est le retour
                 // ultime, celui qu'on cherche quand tout le reste a echoue.
                 if app.recovery_show_all || i < VISIBLES || point.origine == Origine::Installation {
-                    col = col.push(point_card(app, point));
+                    let coche = supprimables
+                        .contains(&point.number)
+                        .then(|| app.selected_snapshots.contains(&point.number));
+                    let dernier = recent == Some(point.number);
+                    col = col.push(point_card(app, point, coche, dernier));
                 }
             }
             if caches > 0 {
@@ -96,6 +111,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     .on_press(Message::ToggleAllSnapshots),
                 );
             }
+            if state.demarre_sur.is_none() && crate::reset::installed() {
+                col = col.push(reset_card(app, original));
+            }
             widget::scrollable(col).height(iced::Length::Fill).into()
         }
     };
@@ -107,6 +125,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .unwrap_or(false);
 
     let mut column = widget::Column::new().spacing(16).push(header);
+
+    // Reinitialisation prete: plus rien d'autre n'a de sens avant le
+    // redemarrage, et auxi refuse d'ailleurs toute restauration.
+    if crate::reset::pending() {
+        return column.push(pending_card()).into();
+    }
 
     let demarre_sur = app.recovery.ready().and_then(|s| s.demarre_sur);
     if let Some(n) = demarre_sur {
@@ -226,11 +250,249 @@ fn create_card(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-fn point_card(app: &App, point: Point) -> Element<'_, Message> {
+fn pending_card<'a>() -> Element<'a, Message> {
+    widget::container(
+        widget::Column::new()
+            .spacing(10)
+            .push(widget::text::heading(t!(
+                "Réinitialisation prête",
+                "The reset is ready"
+            )))
+            .push(widget::text::body(t!(
+                "Enregistrez votre travail, puis redémarrez: l'ordinateur démarrera sur le système \
+                 réinitialisé. L'ancien système est effacé à la première ouverture de session.",
+                "Save your work, then restart: the computer will start on the reset system. The old \
+                 system is erased when someone first signs in."
+            )))
+            .push(
+                widget::button::suggested(t!("Redémarrer maintenant", "Restart now"))
+                    .on_press(Message::Restart),
+            ),
+    )
+    .class(super::apparence::carte())
+    .padding(14)
+    .width(iced::Length::Fill)
+    .into()
+}
+
+/// Barre de selection: tout cocher, et supprimer ce qui est coche.
+fn selection_bar(app: &App, total: usize) -> Element<'_, Message> {
+    let n = app.selected_snapshots.len();
+    if app.pending_delete {
+        return widget::container(
+            widget::Column::new()
+                .spacing(8)
+                .push(widget::text::body(tf!(
+                    "Supprimer {n} point(s) de restauration? Vous ne pourrez plus revenir à ces états. \
+                     Votre système actuel et vos fichiers ne sont pas modifiés.",
+                    "Delete {n} restore point(s)? You will no longer be able to go back to those states. \
+                     Your current system and your files are not changed."
+                )))
+                .push(
+                    widget::Row::new()
+                        .spacing(8)
+                        .push(
+                            widget::button::destructive(t!("Supprimer", "Delete"))
+                                .on_press(Message::DeleteSnapshots),
+                        )
+                        .push(
+                            widget::button::standard(t!("Annuler", "Cancel"))
+                                .on_press(Message::ConfirmDeleteSnapshots(false)),
+                        ),
+                ),
+        )
+        .class(super::apparence::carte())
+        .padding(12)
+        .width(iced::Length::Fill)
+        .into();
+    }
+    let label = if n == 0 {
+        t!("Tout sélectionner, sauf le plus récent", "Select all but the most recent").to_string()
+    } else {
+        tf!("{n} sur {total} sélectionné(s)", "{n} of {total} selected")
+    };
+    widget::Row::new()
+        .spacing(10)
+        .align_y(iced::Alignment::Center)
+        .padding([0, 12])
+        .push(widget::checkbox(n == total).on_toggle(Message::SelectAllSnapshots))
+        .push(widget::text::body(label).width(iced::Length::Fill))
+        .push(
+            widget::button::destructive(t!("Supprimer la sélection", "Delete selection"))
+                .on_press_maybe((n > 0).then_some(Message::ConfirmDeleteSnapshots(true))),
+        )
+        .into()
+}
+
+/// Reinitialiser AuxiNux OS, en bas de la page.
+fn reset_card(app: &App, original: bool) -> Element<'_, Message> {
+    let mut col = widget::Column::new()
+        .spacing(10)
+        .push(widget::text::heading(t!("Réinitialiser AuxiNux OS", "Reset AuxiNux OS")))
+        .push(widget::text::caption(t!(
+            "Remet le système comme après son installation, à jour, en quelques minutes et sans clé USB. \
+             Le changement prend effet au redémarrage.",
+            "Puts the system back as it was after installation, up to date, in a few minutes and without \
+             a USB key. The change takes effect at the next restart."
+        )));
+    if !original {
+        return carte(col.push(widget::text::body(t!(
+            "Indisponible: l'état d'origine n'existe plus sur cet ordinateur.",
+            "Unavailable: the original state no longer exists on this computer."
+        ))));
+    }
+    let libre = !app.op_running();
+    match app.reset {
+        None => {
+            for (version, titre, detail) in [
+                (
+                    Version::Garder,
+                    t!("Garder mes données", "Keep my data"),
+                    t!(
+                        "Garde les comptes, les fichiers personnels, les applications Flatpak, le Wi-Fi et \
+                         le nom de l'ordinateur. Retire les applications DEB et les réglages du système.",
+                        "Keeps accounts, personal files, Flatpak applications, Wi-Fi and the computer name. \
+                         Removes DEB applications and system settings."
+                    ),
+                ),
+                (
+                    Version::Effacer,
+                    t!("Tout effacer", "Erase everything"),
+                    t!(
+                        "Efface les comptes, les fichiers personnels, les applications, les réglages et les \
+                         points de restauration, comme après une nouvelle installation. Seul le nom de \
+                         l'ordinateur est gardé.",
+                        "Erases accounts, personal files, applications, settings and restore points, as after \
+                         a new installation. Only the computer name is kept."
+                    ),
+                ),
+            ] {
+                let info = widget::Column::new()
+                    .spacing(2)
+                    .width(iced::Length::Fill)
+                    .push(widget::text::body(titre))
+                    .push(widget::text::caption(detail));
+                let button = match version {
+                    Version::Garder => widget::button::standard(t!("Réinitialiser…", "Reset…")),
+                    Version::Effacer => widget::button::destructive(t!("Tout effacer…", "Erase everything…")),
+                };
+                col = col.push(
+                    widget::Row::new()
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center)
+                        .push(info)
+                        .push(button.on_press_maybe(libre.then_some(Message::ResetChoose(Some(version))))),
+                );
+            }
+        }
+        Some(Version::Garder) => {
+            col = col
+                .push(widget::text::body(t!(
+                    "Réinitialiser en gardant vos données? Les applications DEB et les réglages du système \
+                     seront retirés. Un point « Avant la réinitialisation » permettra de revenir en arrière.",
+                    "Reset and keep your data? DEB applications and system settings will be removed. A \
+                     “Before the reset” point will let you go back."
+                )))
+                .push(reset_buttons(
+                    t!("Réinitialiser", "Reset"),
+                    libre.then_some(Message::ResetStart),
+                ));
+        }
+        Some(Version::Effacer) => {
+            let compte = &app.reset_account;
+            let probleme = compte.probleme();
+            let pret = libre && probleme.is_none() && app.reset_understood;
+            col = col
+                .push(widget::text::body(t!(
+                    "TOUS les comptes et TOUS les fichiers de cet ordinateur seront effacés, sans retour \
+                     possible. Copiez d'abord ce que vous voulez garder sur un autre disque.",
+                    "ALL accounts and ALL files on this computer will be erased, with no way back. First \
+                     copy what you want to keep to another disk."
+                )))
+                .push(widget::text::caption(t!(
+                    "Compte à créer sur le système neuf (administrateur):",
+                    "Account to create on the fresh system (administrator):"
+                )))
+                .push(
+                    widget::text_input(t!("Nom complet", "Full name"), &compte.nom_complet)
+                        .on_input(Message::ResetFullName),
+                )
+                .push(
+                    widget::text_input(
+                        t!("Nom d'utilisateur (ex. marie)", "User name (e.g. marie)"),
+                        &compte.utilisateur,
+                    )
+                    .on_input(Message::ResetUser),
+                )
+                .push(
+                    widget::text_input::secure_input(
+                        t!("Mot de passe", "Password"),
+                        &compte.mot_de_passe,
+                        None,
+                        true,
+                    )
+                    .on_input(Message::ResetPassword),
+                )
+                .push(
+                    widget::text_input::secure_input(
+                        t!("Mot de passe, encore une fois", "Password, once more"),
+                        &compte.confirmation,
+                        None,
+                        true,
+                    )
+                    .on_input(Message::ResetPasswordAgain),
+                );
+            // Pas de reproche tant que rien n'est tape.
+            if let Some(texte) = probleme.filter(|_| !compte.utilisateur.is_empty()) {
+                col = col.push(widget::text::caption(texte));
+            }
+            col = col
+                .push(
+                    widget::Row::new()
+                        .spacing(10)
+                        .align_y(iced::Alignment::Center)
+                        .push(widget::checkbox(app.reset_understood).on_toggle(Message::ResetUnderstood))
+                        .push(widget::text::body(t!(
+                            "Je comprends que tous les fichiers de cet ordinateur seront effacés",
+                            "I understand that all files on this computer will be erased"
+                        ))),
+                )
+                .push(reset_buttons(
+                    t!("Tout effacer et réinitialiser", "Erase everything and reset"),
+                    pret.then_some(Message::ResetStart),
+                ));
+        }
+    }
+    carte(col)
+}
+
+fn reset_buttons<'a>(label: &'a str, action: Option<Message>) -> Element<'a, Message> {
+    widget::Row::new()
+        .spacing(8)
+        .push(widget::button::destructive(label).on_press_maybe(action))
+        .push(widget::button::standard(t!("Annuler", "Cancel")).on_press(Message::ResetChoose(None)))
+        .into()
+}
+
+fn carte<'a>(col: widget::Column<'a, Message, cosmic::Theme>) -> Element<'a, Message> {
+    widget::container(col)
+        .class(super::apparence::carte())
+        .padding(14)
+        .width(iced::Length::Fill)
+        .into()
+}
+
+/// `coche`: etat de la case, ou `None` pour un point qui ne se supprime pas
+/// (etat d'origine, point le plus recent).
+fn point_card(app: &App, point: Point, coche: Option<bool>, dernier: bool) -> Element<'_, Message> {
     let origine = match point.origine {
         Origine::Installation => t!(
             "Le système tel qu'il était juste après l'installation",
             "The system as it was right after installation"
+        ),
+        Origine::AvantReinitialisation => t!(
+            "Le système tel qu'il était avant sa réinitialisation",
+            "The system as it was before it was reset"
         ),
         Origine::AvantModification => t!(
             "Posé automatiquement avant une modification des logiciels",
@@ -243,43 +505,22 @@ fn point_card(app: &App, point: Point) -> Element<'_, Message> {
         Origine::Manuel => t!("Créé par vous", "Created by you"),
     };
 
-    let info = widget::Column::new()
+    let mut info = widget::Column::new()
         .spacing(2)
         .width(iced::Length::Fill)
         .push(widget::text::heading(point.titre))
         .push(widget::text::caption(point.date))
         .push(widget::text::caption(origine));
+    if dernier {
+        info = info.push(widget::text::caption(t!(
+            "Le plus récent: toujours conservé",
+            "The most recent: always kept"
+        )));
+    }
 
     // Confirmation en deux temps sur la fiche concernee: pas de boite de
     // dialogue modale qui masquerait la date a laquelle on revient.
-    // L'etat d'origine ne se supprime pas (auxi le refuse aussi): c'est le
-    // retour ultime.
-    let supprimable = point.origine != Origine::Installation;
-    let action: Element<Message> = if app.pending_delete == Some(point.number) {
-        widget::Column::new()
-            .spacing(6)
-            .push(widget::text::caption(
-                t!(
-                    "Supprimer ce point? Vous ne pourrez plus revenir à cet état. Votre système \
-                     actuel et vos fichiers ne sont pas modifiés.",
-                    "Delete this point? You will no longer be able to go back to this state. \
-                     Your current system and your files are not changed."
-                ),
-            ))
-            .push(
-                widget::Row::new()
-                    .spacing(8)
-                    .push(
-                        widget::button::destructive(t!("Supprimer ce point", "Delete this point"))
-                            .on_press(Message::DeleteSnapshot(point.number)),
-                    )
-                    .push(
-                        widget::button::standard(t!("Annuler", "Cancel"))
-                            .on_press(Message::ConfirmDeleteSnapshot(None)),
-                    ),
-            )
-            .into()
-    } else if app.pending_rollback == Some(point.number) {
+    let action: Element<Message> = if app.pending_rollback == Some(point.number) {
         widget::Column::new()
             .spacing(6)
             .push(widget::text::caption(
@@ -307,32 +548,24 @@ fn point_card(app: &App, point: Point) -> Element<'_, Message> {
             )
             .into()
     } else {
-        let mut row = widget::Row::new().spacing(8).push(
-            widget::button::standard(t!("Restaurer", "Restore"))
-                .on_press(Message::ConfirmRollback(Some(point.number))),
-        );
-        if supprimable {
-            row = row.push(
-                widget::button::text(t!("Supprimer", "Delete"))
-                    .on_press(Message::ConfirmDeleteSnapshot(Some(point.number))),
-            );
-        }
-        row.into()
+        widget::button::standard(t!("Restaurer", "Restore"))
+            .on_press(Message::ConfirmRollback(Some(point.number)))
+            .into()
     };
 
     // En attente de confirmation, la question passe SOUS la fiche: a cote, elle
     // ecrasait le titre et la date en une colonne de quelques lettres.
-    let content: Element<Message> = if app.pending_rollback == Some(point.number)
-        || app.pending_delete == Some(point.number)
-    {
+    let content: Element<Message> = if app.pending_rollback == Some(point.number) {
         widget::Column::new().spacing(10).push(info).push(action).into()
     } else {
-        widget::Row::new()
-            .spacing(12)
-            .align_y(iced::Alignment::Center)
-            .push(info)
-            .push(action)
-            .into()
+        let number = point.number;
+        let mut row = widget::Row::new().spacing(12).align_y(iced::Alignment::Center);
+        if let Some(on) = coche {
+            row = row.push(
+                widget::checkbox(on).on_toggle(move |v| Message::SelectSnapshot(number, v)),
+            );
+        }
+        row.push(info).push(action).into()
     };
 
     widget::container(content)

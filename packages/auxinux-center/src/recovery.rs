@@ -212,6 +212,8 @@ fn parse_csv(text: &str) -> Vec<Snapshot> {
 pub enum Origine {
     /// L'etat de sortie d'usine, pose par l'installation.
     Installation,
+    /// Pose par « Reinitialiser en gardant mes fichiers » (auxinux-reset).
+    AvantReinitialisation,
     /// Pose avant une transaction de paquets (hook dpkg).
     AvantModification,
     /// La sauvegarde automatique quotidienne de snapper.
@@ -271,9 +273,27 @@ pub fn points(snapshots: &[Snapshot]) -> Vec<Point> {
     out
 }
 
+/// Points que la personne peut supprimer, parmi ceux que montre la page.
+///
+/// Restent toujours: l'etat d'origine (recours ultime, et base de la
+/// reinitialisation), le point le plus recent (« sauf la derniere », aporler,
+/// 2026-12-29) et celui sur lequel la machine a demarre. `auxi snapshots
+/// delete` refuse les memes: ici, on ne les propose simplement pas.
+pub fn supprimables(points: &[Point], demarre_sur: Option<u32>) -> Vec<u32> {
+    points
+        .iter()
+        .filter(|p| p.origine != Origine::Installation)
+        .skip(1)
+        .map(|p| p.number)
+        .filter(|n| Some(*n) != demarre_sur)
+        .collect()
+}
+
 fn origine(s: &Snapshot) -> Origine {
     if s.description.starts_with("Installation initiale") {
         Origine::Installation
+    } else if s.description.starts_with("Avant la réinitialisation") {
+        Origine::AvantReinitialisation
     } else if s.kind == "pre" || s.description.starts_with("Avant AuxiNux OS") {
         // « Avant AuxiNux OS 0.2.1, édition du … »: pose par `auxi os upgrade`
         // avant une montee de version (type single, mais automatique).
@@ -294,6 +314,9 @@ fn titre(s: &Snapshot, origine: Origine) -> String {
             "État d'origine (installation du système)",
             "Original state (system installation)"
         ).into(),
+        Origine::AvantReinitialisation => {
+            t!("Avant la réinitialisation", "Before the reset").into()
+        }
         Origine::Quotidien => t!("Sauvegarde automatique du jour", "Automatic daily backup").into(),
         Origine::Manuel if s.description.is_empty() => tf!(
             "Point de restauration {}",
@@ -417,17 +440,24 @@ pub fn rollback(number: u32) -> ActionResult {
     }
 }
 
-/// Supprime un point de restauration (et le « post » de sa paire). Les refus
-/// (etat d'origine, instantane demarre) sont dans `auxi snapshots delete`:
-/// c'est lui qui s'execute en root.
-pub fn delete_snapshot(number: u32) -> ActionResult {
-    let n = number.to_string();
-    let out = run_pkexec(&["auxi", "snapshots", "delete", &n]);
+/// Supprime des points de restauration (et le « post » de chaque paire), en
+/// une seule autorisation. Les refus (etat d'origine, point le plus recent,
+/// instantane demarre) sont dans `auxi snapshots delete`: c'est lui qui
+/// s'execute en root, et il ne supprime rien si un seul est refuse.
+pub fn delete_snapshots(numbers: &[u32]) -> ActionResult {
+    let numbers: Vec<String> = numbers.iter().map(u32::to_string).collect();
+    let mut args = vec!["auxi", "snapshots", "delete"];
+    args.extend(numbers.iter().map(String::as_str));
+    let out = run_pkexec(&args);
     if out.ok {
-        ActionResult::ok(tf!(
-            "Point de restauration {number} supprimé",
-            "Restore point {number} deleted"
-        ))
+        ActionResult::ok(match numbers.as_slice() {
+            [_] => t!("Point de restauration supprimé", "Restore point deleted").to_string(),
+            many => tf!(
+                "{} points de restauration supprimés",
+                "{} restore points deleted",
+                many.len()
+            ),
+        })
     } else {
         ActionResult::err(last_lines(&out.stderr))
     }
@@ -447,6 +477,25 @@ fn last_lines(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_the_original_and_the_booted_points_are_kept() {
+        let csv = "number,type,date,description,userdata,cleanup\n\
+                   1,single,2026-12-01 10:00:00,Installation initiale AuxiNuxOS,important=yes,\n\
+                   4,single,2026-12-02 10:00:00,Avant essai,auxi=1,\n\
+                   5,pre,2026-12-03 10:00:00,apt install vlc,auxi=1,number\n\
+                   6,post,2026-12-03 10:01:00,,auxi=1,number\n\
+                   8,single,2026-12-05 10:00:00,Avant la réinitialisation,auxi=1,number\n\
+                   9,pre,2026-12-06 10:00:00,apt upgrade,auxi=1,number\n\
+                   10,post,2026-12-06 10:01:00,,auxi=1,number\n";
+        let points = points(&parse_csv(csv));
+        assert_eq!(supprimables(&points, None), [8, 5, 4]);
+        assert_eq!(supprimables(&points, Some(5)), [8, 4]);
+        assert_eq!(points[1].origine, Origine::AvantReinitialisation);
+        // Un seul point en plus de l'etat d'origine: c'est aussi le dernier.
+        assert!(supprimables(&points[3..], None).is_empty());
+        assert!(supprimables(&[], None).is_empty());
+    }
 
     #[test]
     fn csv_parse_uses_header_names_not_positions() {

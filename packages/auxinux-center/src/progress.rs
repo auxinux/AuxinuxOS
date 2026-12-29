@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 
 use crate::model::ActionResult;
-use crate::util::{run_streaming, Output};
+use crate::util::{run_streaming_input, Output};
 
 /// Lignes gardees pour expliquer un echec.
 const RECENT_LINES: usize = 8;
@@ -136,32 +136,56 @@ pub fn auxi(args: &[&str], on_line: &mut dyn FnMut(&str), success: &str) -> Acti
     // Chemin absolu: voir util::root_program.
     let mut full = vec!["/usr/bin/auxi", "--yes", "--progress"];
     full.extend_from_slice(args);
-    let (out, recent) = run_tracked(crate::util::PKEXEC, &full, on_line);
+    let (out, recent) = run_tracked(crate::util::PKEXEC, &full, None, on_line);
     conclude(&out, &recent, true, success)
 }
 
 /// Lance un programme privilegie quelconque par pkexec (`args[0]` = chemin du
 /// programme). Utilise par l'assistant de premier demarrage.
 pub fn privileged(args: &[&str], on_line: &mut dyn FnMut(&str), success: &str) -> ActionResult {
+    privileged_with(args, None, on_line, success)
+}
+
+/// `privileged`, avec un texte donne au programme sur son entree standard.
+pub fn privileged_input(
+    args: &[&str],
+    input: &str,
+    on_line: &mut dyn FnMut(&str),
+    success: &str,
+) -> ActionResult {
+    privileged_with(args, Some(input), on_line, success)
+}
+
+fn privileged_with(
+    args: &[&str],
+    input: Option<&str>,
+    on_line: &mut dyn FnMut(&str),
+    success: &str,
+) -> ActionResult {
     let full = match crate::util::pkexec_args(args) {
         Ok(full) => full,
         Err(e) => return ActionResult::err(e),
     };
-    let (out, recent) = run_tracked(crate::util::PKEXEC, &full, on_line);
+    let (out, recent) = run_tracked(crate::util::PKEXEC, &full, input, on_line);
     conclude(&out, &recent, true, success)
 }
 
 /// Lance une commande avec les droits de l'utilisateur (flatpak).
 pub fn user(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str), success: &str) -> ActionResult {
-    let (out, recent) = run_tracked(cmd, args, on_line);
+    let (out, recent) = run_tracked(cmd, args, None, on_line);
     conclude(&out, &recent, false, success)
 }
 
 /// `run_streaming`, en gardant les dernieres lignes ordinaires pour expliquer
 /// un eventuel echec.
-fn run_tracked(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) -> (Output, Vec<String>) {
+fn run_tracked(
+    cmd: &str,
+    args: &[&str],
+    input: Option<&str>,
+    on_line: &mut dyn FnMut(&str),
+) -> (Output, Vec<String>) {
     let mut recent: VecDeque<String> = VecDeque::with_capacity(RECENT_LINES);
-    let out = run_streaming(cmd, args, &mut |line| {
+    let out = run_streaming_input(cmd, args, input, &mut |line| {
         if let Parsed::Log(text) = parse(line) {
             if !text.trim().is_empty() {
                 if recent.len() == RECENT_LINES {
@@ -379,6 +403,7 @@ mod tests {
         let (out, recent) = run_tracked(
             "sh",
             &["-c", "echo 'dlstatus:1:50:x'; echo une; echo deux >&2; exit 1"],
+            None,
             &mut |_| seen += 1,
         );
         assert!(!out.ok);

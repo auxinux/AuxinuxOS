@@ -1,0 +1,903 @@
+#!/usr/bin/python3 -I
+"""Reinitialisation rapide d'AuxiNux OS (0.7.2, demande d'aporler du 2026-12-29).
+
+Deux versions, comme sous Windows:
+
+  keep   le systeme redevient celui de l'installation; les comptes (mots de
+         passe compris), les dossiers personnels, les applications Flatpak, le
+         nom de la machine, le Wi-Fi, la langue et le clavier sont gardes.
+  erase  tout est efface -- comptes, dossiers personnels, applications,
+         reglages, points de restauration --, comme apres une installation.
+         Seul le nom de la machine reste. Un nouveau compte est cree.
+
+PRINCIPE. L'installation pose un instantane « Installation initiale AuxiNuxOS »
+que ni auxi ni snapper ne suppriment. Le nouveau systeme est une copie de cet
+instantane, preparee A COTE du systeme en cours (mises a jour, comptes, menu
+GRUB), puis mise a la place de « @ » par des renommages. Avant ces renommages,
+rien de l'installation actuelle n'est modifie: un echec, une fenetre fermee ou
+une coupure ne laissent qu'une copie a jeter.
+
+L'ANCIEN SYSTEME n'est efface qu'a la premiere ouverture de session sur le
+nouveau (service auxinux-reset-finish): tant que personne n'a pu entrer, rien
+n'est perdu. En version « keep », un point « Avant la réinitialisation » permet
+en plus de revenir en arriere depuis la page Restauration.
+
+GRUB: aucun grub-install ici. Le chargeur (partition EFI ou secteur de
+demarrage) est PARTAGE avec le systeme en cours, et grub-install y graverait le
+nom provisoire du nouveau systeme: une interruption rendrait la machine
+inamorcable. Pendant la mise a jour, grub-install et update-grub sont donc
+neutralises dans la copie; les modules de GRUB du systeme en cours, qui vont
+avec le chargeur en place, y sont recopies; et le menu est genere a la fin.
+
+Usage:
+  auxinux-reset keep  [--no-update]
+  auxinux-reset erase --user NOM [--full-name TEXTE] [--no-update]
+                      (mot de passe du compte: premiere ligne de l'entree)
+  auxinux-reset finish          (service du nouveau systeme)
+"""
+import argparse
+import base64
+import datetime
+import fcntl
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+INITIAL = "Installation initiale"
+INITIAL_FULL = "Installation initiale AuxiNuxOS"
+BEFORE = "Avant la réinitialisation"
+WORK = "/run/auxinux-reset"
+TOP = WORK + "/top"
+ROOT = WORK + "/root"
+PENDING = "/run/auxinux/reset-pending"
+STATE_DIR = "/var/lib/auxinux/reset"
+UNIT = "auxinux-reset-finish.service"
+# Sous-volumes de l'installateur (memes noms que mount.conf). « @swap » n'est
+# jamais touche.
+DATA = {"@home": "/home", "@var_log": "/var/log", "@var_cache": "/var/cache",
+        "@var_tmp": "/var/tmp", "@var_lib_flatpak": "/var/lib/flatpak"}
+SNAPSHOTS = "@snapshots"
+# Memes groupes que l'installateur (auxinux-install-engine, GROUPES).
+GROUPS = "cdrom floppy sudo audio dip video plugdev netdev lpadmin scanner bluetooth users".split()
+HUMAN_MIN, HUMAN_MAX = 1000, 59999
+# Ce que le menage a le droit de supprimer, et rien d'autre.
+DELETABLE = re.compile(r"^(@\.rollback-|@\.restore-|@(home|snapshots|var_log|var_cache|var_tmp|var_lib_flatpak)"
+                       r"\.(reset|restore)-)[0-9]{8}-[0-9]{6}$")
+GIB = 1024 ** 3
+
+
+# --- Messages ----------------------------------------------------------------
+
+def is_english(env=os.environ):
+    lang = env.get("LANGUAGE", "").split(":")[0] or env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG", "")
+    return lang == "en" or lang.startswith(("en_", "en."))
+
+
+def t(fr, en):
+    return en if is_english() else fr
+
+
+def say(text):
+    print(text, flush=True)
+
+
+class Refusal(Exception):
+    """Reinitialisation impossible: message pour la personne, rien n'est modifie."""
+
+
+STEPS = 0
+STEP = 0
+
+
+def step(label):
+    """Ligne lue par la barre de progression du centre (progress.rs)."""
+    global STEP
+    STEP += 1
+    say(f"auxinux-etape:{STEP}:{STEPS}:{label}")
+
+
+# --- Commandes ----------------------------------------------------------------
+
+def run(*argv, check=True, quiet=False, data=None, env=None):
+    proc = subprocess.run(argv, input=data, text=True, env=env, stdin=subprocess.DEVNULL if data is None else None,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"{' '.join(argv[:4])}: {proc.stdout.strip()[-400:]}")
+    if not quiet and proc.stdout.strip():
+        say(proc.stdout.rstrip())
+    return proc
+
+
+def output(*argv):
+    return subprocess.run(argv, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL).stdout.strip()
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def write(path, text, mode=None):
+    """Remplace un fichier d'un coup, en gardant proprietaire et droits s'il existait."""
+    tmp = path + ".auxinux-reset"
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+        if os.path.exists(path):
+            st = os.stat(path)
+            os.fchown(f.fileno(), st.st_uid, st.st_gid)
+            os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
+        if mode is not None:
+            os.fchmod(f.fileno(), mode)
+        f.write(text)
+    os.replace(tmp, path)
+
+
+# --- Comptes (fonctions pures: tests/test-reset.sh) ----------------------------
+
+def rows(text):
+    return [line.split(":") for line in text.splitlines() if ":" in line]
+
+
+def is_human(ident):
+    return ident.isdigit() and HUMAN_MIN <= int(ident) <= HUMAN_MAX
+
+
+def join(entries):
+    return "".join(":".join(e) + "\n" for e in entries)
+
+
+def strip_accounts(files):
+    """Retire les comptes et groupes de personnes: {passwd, shadow, group, gshadow, subuid, subgid}."""
+    users = {r[0] for r in rows(files["passwd"]) if len(r) > 2 and is_human(r[2])}
+    groups = {r[0] for r in rows(files["group"]) if len(r) > 2 and is_human(r[2])}
+
+    def members(entry, index):
+        entry = list(entry)
+        for i in index:
+            if i < len(entry):
+                entry[i] = ",".join(m for m in entry[i].split(",") if m and m not in users)
+        return entry
+
+    return {
+        "passwd": join(r for r in rows(files["passwd"]) if r[0] not in users),
+        "shadow": join(r for r in rows(files["shadow"]) if r[0] not in users),
+        "group": join(members(r, [3]) for r in rows(files["group"]) if r[0] not in groups),
+        "gshadow": join(members(r, [2, 3]) for r in rows(files["gshadow"]) if r[0] not in groups),
+        "subuid": join(r for r in rows(files["subuid"]) if r[0] not in users),
+        "subgid": join(r for r in rows(files["subgid"]) if r[0] not in users),
+    }
+
+
+def merge_accounts(current, base, shells):
+    """Comptes de `current` poses dans `base` (le systeme d'origine).
+
+    Les comptes du SYSTEME restent ceux de `base`: leurs numeros sont ceux de
+    ses fichiers. Les appartenances sont reprises par NOM de groupe, et un
+    groupe qui n'existe pas dans le systeme d'origine (docker...) est ignore.
+    Un shell absent (zsh installe depuis) devient /bin/bash: sinon la personne
+    ne pourrait plus ouvrir de session.
+    """
+    out = strip_accounts(base)
+    system_names = {r[0] for r in rows(out["passwd"])}
+    system_groups = {r[0] for r in rows(out["group"])}
+    users = []
+    for r in rows(current["passwd"]):
+        if len(r) > 6 and is_human(r[2]) and r[0] not in system_names:
+            r = list(r)
+            if r[6] not in shells:
+                r[6] = "/bin/bash"
+            users.append(r)
+    names = {r[0] for r in users}
+    groups = [r for r in rows(current["group"]) if len(r) > 3 and is_human(r[2]) and r[0] not in system_groups]
+    group_names = {r[0] for r in groups}
+    wanted = {}
+    for r in rows(current["group"]):
+        if len(r) > 3:
+            wanted[r[0]] = [m for m in r[3].split(",") if m in names]
+
+    def with_members(entries, index):
+        result = []
+        for r in entries:
+            r = list(r)
+            if index < len(r):
+                kept = [m for m in r[index].split(",") if m]
+                r[index] = ",".join(kept + [m for m in wanted.get(r[0], []) if m not in kept])
+            result.append(r)
+        return result
+
+    # Mot de passe de root: celui d'aujourd'hui (verrouille d'origine).
+    root = next((r[1] for r in rows(current["shadow"]) if r[0] == "root" and len(r) > 1), None)
+    shadow = [[r[0], root] + r[2:] if r[0] == "root" and root is not None else r for r in rows(out["shadow"])]
+    return {
+        "passwd": out["passwd"] + join(users),
+        "shadow": join(shadow) + join(r for r in rows(current["shadow"]) if r[0] in names),
+        "group": join(with_members(rows(out["group"]), 3)) + join(with_members(groups, 3)),
+        "gshadow": join(with_members(rows(out["gshadow"]), 3))
+        + join(with_members([r for r in rows(current["gshadow"]) if r[0] in group_names], 3)),
+        "subuid": out["subuid"] + join(r for r in rows(current["subuid"]) if r[0] in names),
+        "subgid": out["subgid"] + join(r for r in rows(current["subgid"]) if r[0] in names),
+    }
+
+
+def load_accounts(root):
+    return {name: read(f"{root}/etc/{name}") for name in ("passwd", "shadow", "group", "gshadow", "subuid", "subgid")}
+
+
+def save_accounts(root, files):
+    for name, text in files.items():
+        path = f"{root}/etc/{name}"
+        if name in ("subuid", "subgid") and not text and not os.path.exists(path):
+            continue
+        write(path, text)
+        # Copies de sauvegarde de shadow-utils (passwd-, shadow-...): elles
+        # gardaient les comptes, et les mots de passe, d'origine.
+        for old in (path + "-",):
+            if os.path.lexists(old):
+                os.unlink(old)
+
+
+def installed_shells(root):
+    return {line.strip() for line in read(f"{root}/etc/shells").splitlines()
+            if line.startswith("/") and os.path.exists(root + os.path.realpath(line.strip()))} | {"/bin/bash"}
+
+
+def check_new_user(name, full_name, base):
+    """Memes regles que l'installateur (auxinux-install-engine)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name or ""):
+        raise Refusal(t("Nom d'utilisateur invalide: lettres minuscules, chiffres, « - » et « _ », en commençant par "
+                        "une lettre.",
+                        "Invalid user name: lowercase letters, digits, “-” and “_”, starting with a letter."))
+    stripped = strip_accounts(base)
+    taken = {r[0] for r in rows(stripped["passwd"])} | {r[0] for r in rows(stripped["group"])}
+    if name in taken or name in ("root", "nobody", "auxinux"):
+        raise Refusal(t(f"Nom d'utilisateur réservé par le système: {name}", f"User name reserved by the system: {name}"))
+    if any(c in ":,\n" for c in full_name):
+        raise Refusal(t("Le nom complet ne peut contenir ni « : » ni « , ».",
+                        "The full name can contain neither “:” nor “,”."))
+
+
+# --- Etat de la machine ---------------------------------------------------------
+
+def mount_source(path):
+    """(peripherique, sous-volume) du montage de `path`."""
+    src = output("findmnt", "-no", "SOURCE", path)
+    m = re.fullmatch(r"([^\[]+)\[/?(.*)\]", src)
+    return (m.group(1), m.group(2)) if m else (src, "")
+
+
+def find_initial(top):
+    """Numero du plus ancien instantane « Installation initiale » utilisable."""
+    base = f"{top}/{SNAPSHOTS}"
+    found = []
+    for number in os.listdir(base) if os.path.isdir(base) else []:
+        if not number.isdigit():
+            continue
+        m = re.search(r"<description>(.*?)</description>", read(f"{base}/{number}/info.xml"))
+        if m and m.group(1).startswith(INITIAL) and os.path.isfile(f"{base}/{number}/snapshot/etc/passwd"):
+            found.append(int(number))
+    return min(found) if found else None
+
+
+def snapshot_info(number, date, description):
+    return ('<?xml version="1.0"?>\n<snapshot>\n  <type>single</type>\n'
+            f"  <num>{number}</num>\n  <date>{date}</date>\n  <description>{description}</description>\n"
+            "  <userdata>\n    <key>important</key>\n    <value>yes</value>\n  </userdata>\n</snapshot>\n")
+
+
+def preflight():
+    """Verifications faites AVANT toute ecriture. Rend le peripherique racine."""
+    if os.path.exists(PENDING):
+        raise Refusal(t("Une réinitialisation est déjà prête: redémarrez l'ordinateur pour l'appliquer.",
+                        "A reset is already prepared: restart the computer to apply it."))
+    if "auxinux.snapshot=1" in read("/proc/cmdline").split() or os.path.isdir("/run/live/medium"):
+        raise Refusal(t("Impossible depuis un point de restauration ou le support d'installation: redémarrez "
+                        "normalement d'abord.",
+                        "Not possible from a restore point or the installation medium: restart normally first."))
+    if output("findmnt", "-no", "FSTYPE", "/") != "btrfs":
+        raise Refusal(t("La réinitialisation exige une installation sur BTRFS.",
+                        "Resetting requires an installation on BTRFS."))
+    device, subvol = mount_source("/")
+    if subvol != "@":
+        raise Refusal(t("Une restauration attend un redémarrage: redémarrez l'ordinateur, puis recommencez.",
+                        "A restore is waiting for a restart: restart the computer, then try again."))
+    if mount_source("/home") != (device, "@home"):
+        raise Refusal(t("Les dossiers personnels (/home) ne sont pas à leur emplacement d'origine: réinitialisation "
+                        "impossible sans risque.",
+                        "The home folders (/home) are not in their original location: a safe reset is not possible."))
+    return device
+
+
+def free_space():
+    return shutil.disk_usage("/").free
+
+
+# --- Preparation du nouveau systeme ----------------------------------------------
+
+class Reset:
+    def __init__(self, mode, device, user=None, full_name="", password=None, update=True):
+        self.mode, self.device = mode, device
+        self.user, self.full_name, self.password = user, full_name, password
+        self.update = update
+        self.stamp = time.strftime("%Y%m%d-%H%M%S")
+        self.new = f"@.restore-{self.stamp}"
+        self.created = []       # sous-volumes a jeter si l'on n'arrive pas a l'echange
+        self.replacements = []  # [(nom definitif, nom provisoire)]
+        self.undo_point = False
+
+    # .. montages ..
+
+    def open_top(self):
+        # Espace de montage prive: meme tue net, rien ne reste monte.
+        os.unshare(os.CLONE_NEWNS)
+        run("mount", "--make-rprivate", "/")
+        os.makedirs(TOP, mode=0o700, exist_ok=True)
+        os.makedirs(ROOT, mode=0o700, exist_ok=True)
+        run("mount", "-o", "subvolid=5", self.device, TOP)
+        # Copies laissees par une tentative tuee net (coupure de courant):
+        # preflight() garantit qu'aucune n'est en service.
+        for name in os.listdir(TOP):
+            if DELETABLE.match(name) and ".restore-" in name:
+                delete_subvolume(f"{TOP}/{name}", check=False)
+
+    def subvolume(self, name, source=None, readonly=False):
+        path = f"{TOP}/{name}"
+        if source:
+            run("btrfs", "subvolume", "snapshot", *(["-r"] if readonly else []), source, path, quiet=True)
+        else:
+            run("btrfs", "subvolume", "create", path, quiet=True)
+        self.created.append(path)
+        return path
+
+    def mount_root(self):
+        options = "noatime,compress=zstd:1"
+        run("mount", "-o", f"subvol={self.new},{options}", self.device, ROOT)
+        volumes = dict(self.replacements) if self.mode == "erase" else {"@var_cache": "@var_cache"}
+        for name, target in DATA.items():
+            if name in volumes and os.path.isdir(f"{TOP}/{volumes[name]}"):
+                os.makedirs(ROOT + target, exist_ok=True)
+                run("mount", "-o", f"subvol={volumes[name]},{options}", self.device, ROOT + target)
+        for d in ("proc", "sys", "dev", "run", "tmp"):
+            os.makedirs(f"{ROOT}/{d}", exist_ok=True)
+        run("mount", "-t", "proc", "proc", f"{ROOT}/proc")
+        run("mount", "-t", "sysfs", "sys", f"{ROOT}/sys")
+        run("mount", "--bind", "/dev", f"{ROOT}/dev")
+        run("mount", "-t", "devpts", "devpts", f"{ROOT}/dev/pts")
+        run("mount", "-t", "tmpfs", "tmpfs", f"{ROOT}/run")
+        run("mount", "-t", "tmpfs", "tmpfs", f"{ROOT}/tmp")
+
+    def umount_root(self):
+        """Demonte la copie; les demons laisses par la mise a jour (gpg-agent...) la tiendraient occupee."""
+        for _ in range(3):
+            busy = []
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    if os.readlink(f"/proc/{pid}/root").startswith(ROOT):
+                        busy.append(int(pid))
+                except OSError:
+                    pass
+            for pid in busy:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            if not os.path.ismount(ROOT) or run("umount", "-R", ROOT, check=False, quiet=True).returncode == 0:
+                return
+            time.sleep(1)
+        run("umount", "-R", "-l", ROOT, check=False, quiet=True)
+
+    def chroot(self, *argv, check=True, quiet=True, data=None, env=None):
+        full = dict(os.environ, DEBIAN_FRONTEND="noninteractive", PATH="/usr/sbin:/usr/bin:/sbin:/bin", **(env or {}))
+        return run("chroot", ROOT, *argv, check=check, quiet=quiet, data=data, env=full)
+
+    # .. etapes ..
+
+    def create(self):
+        number = find_initial(TOP)
+        if number is None:
+            raise Refusal(t("L'état d'origine (« Installation initiale ») n'existe plus sur cet ordinateur: la "
+                            "réinitialisation rapide est impossible. Réinstallez avec l'ISO d'AuxiNux OS.",
+                            "The original state (“Installation initiale”) no longer exists on this computer: a quick "
+                            "reset is not possible. Reinstall with the AuxiNux OS ISO."))
+        self.number = number
+        self.initial = f"{TOP}/{SNAPSHOTS}/{number}/snapshot"
+        if self.mode == "erase":
+            check_new_user(self.user, self.full_name, load_accounts(self.initial))
+        uuid = output("findmnt", "-no", "UUID", "/")
+        if not uuid or f"UUID={uuid}" not in read(f"{self.initial}/etc/fstab"):
+            raise Refusal(t("Le disque a changé depuis l'installation: l'état d'origine ne démarrerait pas. "
+                            "Réinitialisation impossible.",
+                            "The disk has changed since the installation: the original state would not start. "
+                            "Reset not possible."))
+        self.subvolume(self.new, self.initial)
+        if self.mode == "erase":
+            for name in DATA:
+                if os.path.isdir(f"{TOP}/{name}"):
+                    fresh = f"{name}.restore-{self.stamp}"
+                    path = self.subvolume(fresh)
+                    shutil.copystat(f"{TOP}/{name}", path)
+                    self.replacements.append((name, fresh))
+        self.mount_root()
+        if self.mode == "erase":
+            self.skeleton()
+
+    def skeleton(self):
+        """Dossiers vides de /var/log, /var/cache...: des services s'arretent s'ils manquent.
+
+        Repris du systeme en cours, proprietaires traduits par NOM: un meme
+        numero peut designer un autre compte dans le systeme d'origine."""
+        ids = {}
+        for kind, field in (("passwd", 0), ("group", 1)):
+            here = {r[2]: r[0] for r in rows(read(f"/etc/{kind}")) if len(r) > 2}
+            there = {r[0]: int(r[2]) for r in rows(read(f"{ROOT}/etc/{kind}")) if len(r) > 2}
+            ids[field] = {int(i): there[n] for i, n in here.items() if n in there and not is_human(i)}
+        for name, target in DATA.items():
+            if name in ("@home", "@var_lib_flatpak") or name not in dict(self.replacements):
+                continue
+            for folder, dirs, _files in os.walk(target):
+                depth = folder[len(target):].count("/")
+                dirs[:] = [d for d in dirs if depth < 2 and not os.path.islink(f"{folder}/{d}")
+                           and not d.startswith("systemd-private-") and folder + "/" + d != "/var/log/journal"]
+                if folder == target or name == "@var_tmp":
+                    continue
+                st = os.stat(folder)
+                if st.st_uid not in ids[0] or st.st_gid not in ids[1]:
+                    continue
+                os.makedirs(ROOT + folder, exist_ok=True)
+                os.chown(ROOT + folder, ids[0][st.st_uid], ids[1][st.st_gid])
+                os.chmod(ROOT + folder, stat.S_IMODE(st.st_mode))
+
+    def upgrade(self):
+        """Mises a jour dans la copie. Vrai si elle est a jour, Faux si elle est a jeter."""
+        shim = f"{ROOT}/run/auxinux-reset"
+        os.makedirs(f"{shim}/bin")
+        for name in ("grub-install", "update-grub", "update-grub2", "grub-mkconfig", "efibootmgr"):
+            with open(f"{shim}/bin/{name}", "w") as f:
+                f.write("#!/bin/sh\n# Neutralise pendant la reinitialisation: voir auxinux-reset.\nexit 0\n")
+            os.chmod(f.name, 0o755)
+        # La copie n'est pas encore en service: sans fsync a chaque fichier,
+        # la mise a jour va plus vite; tout est ecrit avant l'echange (sync).
+        with open(f"{shim}/apt.conf", "w") as f:
+            f.write('DPkg::Path "/run/auxinux-reset/bin:/usr/sbin:/usr/bin:/sbin:/bin";\n'
+                    'DPkg::Options { "--force-unsafe-io"; };\n')
+        # L'auxi d'AUJOURD'HUI, et non celui de l'instantane: c'est lui qui
+        # sait monter depuis une ancienne version.
+        shutil.copy("/usr/bin/auxi", f"{shim}/auxi")
+        resolv = f"{ROOT}/etc/resolv.conf"
+        saved = os.readlink(resolv) if os.path.islink(resolv) else None
+        previous = None if saved else read(resolv)
+        if os.path.lexists(resolv):
+            os.unlink(resolv)
+        write(resolv, read("/etc/resolv.conf"), 0o644)
+        # Pas d'instantane pendant ces mises a jour: sans configuration
+        # snapper, auxi et le hook d'apt n'essaient pas.
+        config = f"{ROOT}/etc/snapper/configs/root"
+        hidden = config + ".auxinux-reset"
+        if os.path.exists(config):
+            os.rename(config, hidden)
+        try:
+            for args in (("update", "--deb"), ("upgrade", "--deb")):
+                env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", AUXI_NO_SNAPSHOT="1",
+                           PATH="/run/auxinux-reset/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                           APT_CONFIG="/run/auxinux-reset/apt.conf")
+                proc = subprocess.run(["chroot", ROOT, "/bin/bash", "/run/auxinux-reset/auxi", "--yes", "--progress",
+                                       *args], env=env, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                if proc.returncode != 0:
+                    return False
+            return not self.chroot("dpkg", "--audit", check=False).stdout.strip()
+        finally:
+            if os.path.exists(hidden):
+                os.rename(hidden, config)
+            os.unlink(resolv)
+            if saved:
+                os.symlink(saved, resolv)
+            elif previous:
+                write(resolv, previous, 0o644)
+
+    def discard_root(self):
+        """Repart de l'instantane d'origine: une mise a jour interrompue ne doit pas etre demarree."""
+        self.umount_root()
+        delete_subvolume(f"{TOP}/{self.new}")
+        run("btrfs", "subvolume", "snapshot", self.initial, f"{TOP}/{self.new}", quiet=True)
+        self.mount_root()
+
+    def identity(self):
+        name = read("/etc/hostname").strip()
+        if not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9.-]{0,61}[a-zA-Z0-9])?", name):
+            name = "auxinux"
+        write(f"{ROOT}/etc/hostname", name + "\n", 0o644)
+        write(f"{ROOT}/etc/hosts", f"127.0.0.1 localhost\n127.0.1.1 {name}\n"
+              "::1       localhost ip6-localhost ip6-loopback\n", 0o644)
+
+    def keep(self):
+        """Ce que la version « keep » reprend du systeme en cours."""
+        save_accounts(ROOT, merge_accounts(load_accounts(""), load_accounts(ROOT), installed_shells(ROOT)))
+        for path in ("/etc/machine-id", "/etc/timezone", "/etc/adjtime", "/etc/localtime", "/etc/default/keyboard",
+                     "/etc/X11/xorg.conf.d/00-keyboard.conf", "/etc/xdg/kxkbrc", "/etc/vconsole.conf",
+                     "/etc/auxinux/profile"):
+            copy(path)
+        # Une langue que le systeme d'origine n'a pas laisserait le bureau en
+        # anglais, avec des messages d'erreur partout.
+        lang = re.search(r'^LANG="?([^"\n]+)', read("/etc/default/locale"), re.M)
+        known = {x.lower().replace("-", "") for x in self.chroot("locale", "-a", check=False).stdout.split()}
+        if lang and lang.group(1).lower().replace("-", "") in known:
+            copy("/etc/default/locale")
+            copy("/etc/locale.conf")
+        for folder in ("/etc/NetworkManager/system-connections", "/var/lib/bluetooth", "/var/lib/AccountsService",
+                       "/var/lib/fprint"):
+            replace_tree(folder)
+        for name in os.listdir("/etc/ssh") if os.path.isdir("/etc/ssh") else []:
+            if name.startswith("ssh_host_"):
+                copy(f"/etc/ssh/{name}")
+
+    def erase(self):
+        """Systeme neuf: plus rien de la personne precedente, un compte neuf."""
+        old = [r for r in rows(read(f"{ROOT}/etc/passwd")) if len(r) > 2 and is_human(r[2])]
+        save_accounts(ROOT, strip_accounts(load_accounts(ROOT)))
+        for r in old:
+            for path in (f"/var/mail/{r[0]}", f"/var/lib/systemd/linger/{r[0]}", f"/var/spool/cron/crontabs/{r[0]}"):
+                if os.path.lexists(ROOT + path):
+                    os.unlink(ROOT + path)
+        for folder in ("/etc/NetworkManager/system-connections", "/var/lib/bluetooth", "/var/lib/fprint",
+                       "/var/lib/AccountsService/users", "/var/lib/AccountsService/icons"):
+            empty(ROOT + folder)
+        for name in os.listdir(f"{ROOT}/etc/ssh") if os.path.isdir(f"{ROOT}/etc/ssh") else []:
+            if name.startswith("ssh_host_"):
+                os.unlink(f"{ROOT}/etc/ssh/{name}")
+        if os.path.exists(f"{ROOT}/usr/sbin/sshd"):
+            self.chroot("ssh-keygen", "-A", check=False)
+        for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            if os.path.lexists(ROOT + path):
+                os.unlink(ROOT + path)
+        self.chroot("systemd-machine-id-setup")
+        os.makedirs(f"{ROOT}/var/lib/dbus", exist_ok=True)
+        os.symlink("/etc/machine-id", f"{ROOT}/var/lib/dbus/machine-id")
+        known = {r[0] for r in rows(read(f"{ROOT}/etc/group"))}
+        self.chroot("useradd", "-m", "-s", "/bin/bash", "-c", self.full_name,
+                    "-G", ",".join(g for g in GROUPS if g in known), self.user)
+        self.chroot("chpasswd", data=f"{self.user}:{self.password}\n")
+        os.chmod(f"{ROOT}/home/{self.user}", 0o700)
+        self.flathub()
+
+    def flathub(self):
+        """Depot Flathub dans le dossier Flatpak neuf, sans Internet: la cle est celle du systeme en cours."""
+        try:
+            with open("/var/lib/flatpak/repo/flathub.trustedkeys.gpg", "rb") as f:
+                key = base64.b64encode(f.read()).decode()
+        except OSError:
+            say(t("Avertissement: le dépôt Flathub devra être ajouté depuis le centre de contrôle.",
+                  "Warning: the Flathub repository will have to be added from the control center."))
+            return
+        with open(f"{ROOT}/run/flathub.flatpakrepo", "w") as f:
+            f.write("[Flatpak Repo]\nTitle=Flathub\nUrl=https://dl.flathub.org/repo/\nHomepage=https://flathub.org/\n"
+                    "Comment=Central repository of Flatpak applications\n"
+                    "Description=Central repository of Flatpak applications\n"
+                    f"Icon=https://dl.flathub.org/repo/logo.svg\nGPGKey={key}\n")
+        proc = self.chroot("flatpak", "remote-add", "--system", "--if-not-exists", "--from", "flathub",
+                           "/run/flathub.flatpakrepo", check=False)
+        if proc.returncode != 0:
+            say(proc.stdout.strip())
+
+    def boot(self):
+        """Menu GRUB du nouveau systeme, et verification avant l'echange."""
+        for name in os.listdir("/boot/grub"):
+            source = f"/boot/grub/{name}"
+            if os.path.isdir(source) and re.fullmatch(r"(x86_64|i386|arm64)-(efi|pc)", name):
+                # --sparse=never: GRUB lit mal un fichier qui finit par un trou.
+                target = f"{ROOT}/boot/grub/{name}"
+                shutil.rmtree(target, ignore_errors=True)
+                run("cp", "-a", "--reflink=never", "--sparse=never", source, target)
+        if os.path.ismount("/boot/efi"):
+            os.makedirs(f"{ROOT}/boot/efi", exist_ok=True)
+            run("mount", "--bind", "/boot/efi", f"{ROOT}/boot/efi")
+        self.chroot("grub-mkconfig", "-o", "/boot/grub/grub.cfg")
+        cfg = f"{ROOT}/boot/grub/grub.cfg"
+        # Le menu a ete genere sous le nom provisoire; ce sera « @ ».
+        write(cfg, read(cfg).replace(self.new, "@"))
+        listing = f"{ROOT}/boot/grub/grub-btrfs.cfg"
+        if self.mode == "erase" and os.path.exists(listing):
+            os.unlink(listing)      # les anciens points s'en vont; refait apres le menage
+        elif os.path.exists(listing):
+            write(listing, read(listing).replace(self.new, "@"))
+        # Service arrete au premier demarrage sinon: compteur a zero.
+        os.makedirs(f"{ROOT}/var/lib/auxinux", exist_ok=True)
+        write(f"{ROOT}/var/lib/auxinux/boot-failures", "0\n")
+        write(f"{ROOT}/var/lib/auxinux/last-restore", f"{self.number}\n")
+        check_boot(ROOT, read(cfg))
+        if os.path.ismount(f"{ROOT}/boot/efi"):
+            run("umount", f"{ROOT}/boot/efi")
+
+    def snapshots(self):
+        """Points de restauration neufs: un seul, l'etat d'origine du systeme neuf."""
+        fresh = f"{SNAPSHOTS}.restore-{self.stamp}"
+        path = self.subvolume(fresh)
+        os.chmod(path, 0o750)
+        os.mkdir(f"{path}/1", 0o755)
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        write(f"{path}/1/info.xml", snapshot_info(1, now, INITIAL_FULL), 0o600)
+        group = re.search(r'^QGROUP="([0-9/]+)"', read(f"{ROOT}/etc/snapper/configs/root"), re.M)
+        source, target = f"{TOP}/{self.new}", f"{path}/1/snapshot"
+        # Meme groupe de quota que les instantanes de snapper, si possible.
+        if not group or run("btrfs", "subvolume", "snapshot", "-r", "-i", group.group(1), source, target,
+                            check=False, quiet=True).returncode != 0:
+            run("btrfs", "subvolume", "snapshot", "-r", source, target, quiet=True)
+        self.created.append(target)
+        self.replacements.append((SNAPSHOTS, fresh))
+
+    def undo_snapshot(self):
+        proc = run("snapper", "-c", "root", "create", "--type", "single", "--cleanup-algorithm", "number",
+                   "--description", BEFORE, "--userdata", "auxi=1,important=yes", check=False, quiet=True)
+        self.undo_point = proc.returncode == 0
+        if not self.undo_point:
+            say(t("Avertissement: point de restauration impossible; l'ancien système sera conservé.",
+                  "Warning: no restore point could be created; the old system will be kept."))
+
+    def install_finish(self):
+        """Menage du premier demarrage, embarque dans le nouveau systeme (il peut etre d'une version anterieure)."""
+        delete = [f"{name}.reset-{self.stamp}" for name, _ in self.replacements]
+        if self.mode == "erase" or self.undo_point:
+            delete.append(f"@.rollback-{self.stamp}")
+        if self.mode == "erase":
+            # Systemes mis de cote par des restaurations: ils contiennent les anciens comptes.
+            delete += [d for d in os.listdir(TOP) if DELETABLE.match(d) and self.stamp not in d]
+        folder = ROOT + STATE_DIR
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        shutil.copy(os.path.realpath(__file__), f"{folder}/auxinux-reset")
+        write(f"{folder}/state.json", json.dumps({"mode": self.mode, "delete": delete}), 0o600)
+        write(f"{ROOT}/etc/systemd/system/{UNIT}", f"""[Unit]
+Description=Reinitialisation d'AuxiNux OS: menage de l'ancien systeme
+ConditionPathExists={STATE_DIR}/state.json
+ConditionKernelCommandLine=!auxinux.snapshot=1
+After=multi-user.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I {STATE_DIR}/auxinux-reset finish
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=graphical.target
+""", 0o644)
+        wants = f"{ROOT}/etc/systemd/system/graphical.target.wants"
+        os.makedirs(wants, exist_ok=True)
+        if not os.path.lexists(f"{wants}/{UNIT}"):
+            os.symlink(f"/etc/systemd/system/{UNIT}", f"{wants}/{UNIT}")
+
+    def swap(self):
+        """L'echange. Signaux ignores; au premier echec, tout revient en place."""
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        os.sync()
+        run("btrfs", "filesystem", "sync", TOP, quiet=True)
+        moves = []
+        for name, fresh in self.replacements:
+            moves += [(name, f"{name}.reset-{self.stamp}"), (fresh, name)]
+        moves += [("@", f"@.rollback-{self.stamp}"), (self.new, "@")]
+        swap_all(TOP, moves)
+        self.created = []
+        run("btrfs", "filesystem", "sync", TOP, check=False, quiet=True)
+        # A partir d'ici c'est fait: plus aucune erreur ne doit dire le contraire.
+        try:
+            os.makedirs(os.path.dirname(PENDING), exist_ok=True)
+            with open(PENDING, "w") as f:
+                f.write(self.mode + "\n")
+            # Repli de GRUB (partition EFI, partagee): il ne vise plus rien.
+            run("/usr/lib/auxinux/auxinux-bootcount", "clear", check=False, quiet=True)
+        except OSError:
+            pass
+
+    def cleanup(self):
+        self.umount_root()
+        for path in reversed(self.created):
+            if os.path.isdir(path):
+                delete_subvolume(path, check=False)
+
+    def go(self):
+        global STEPS
+        online = self.update and free_space() > 5 * GIB
+        STEPS = 5 if online else 4
+        if self.update and not online:
+            say(t("Peu d'espace libre: le système sera remis à neuf sans les mises à jour.",
+                  "Little free space: the system will be reset without the updates."))
+        self.open_top()
+        try:
+            step(t("Copie du système d'origine", "Copying the original system"))
+            self.create()
+            if online:
+                step(t("Mises à jour du système", "System updates"))
+                if not self.upgrade():
+                    say(t("Mises à jour impossibles pour l'instant (Internet?): elles seront proposées après le "
+                          "redémarrage.",
+                          "Updates are not possible right now (Internet?): they will be offered after the restart."))
+                    self.discard_root()
+            step(t("Comptes et réglages", "Accounts and settings"))
+            self.identity()
+            self.keep() if self.mode == "keep" else self.erase()
+            step(t("Menu de démarrage et vérifications", "Boot menu and checks"))
+            self.boot()
+            if self.mode == "erase":
+                self.snapshots()
+            else:
+                self.undo_snapshot()
+            step(t("Mise en place", "Switching over"))
+            self.install_finish()
+            self.umount_root()
+            self.swap()
+        finally:
+            self.cleanup()
+
+
+# --- Outils sur les fichiers ------------------------------------------------------
+
+def copy(path):
+    """Copie un fichier (ou un lien) du systeme en cours vers la copie."""
+    if not os.path.lexists(path):
+        return
+    os.makedirs(os.path.dirname(ROOT + path), exist_ok=True)
+    run("cp", "-a", "--remove-destination", path, ROOT + path)
+
+
+def empty(folder):
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        path = f"{folder}/{name}"
+        shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.unlink(path)
+
+
+def replace_tree(folder):
+    if os.path.isdir(folder):
+        empty(ROOT + folder)
+        os.makedirs(ROOT + folder, exist_ok=True)
+        run("cp", "-a", f"{folder}/.", ROOT + folder)
+
+
+def delete_subvolume(path, check=True):
+    """Sous-volumes imbriques compris (/var/lib/machines, cree par systemd)."""
+    if run("btrfs", "subvolume", "delete", "--recursive", path, check=False, quiet=True).returncode != 0:
+        run("btrfs", "subvolume", "delete", path, check=check, quiet=True)
+
+
+def swap_all(top, moves):
+    """Renommages dans l'ordre; au premier echec, defait ceux qui sont faits."""
+    done = []
+    try:
+        for source, target in moves:
+            if os.path.lexists(f"{top}/{target}"):
+                raise OSError(f"{target} existe deja")
+            os.rename(f"{top}/{source}", f"{top}/{target}")
+            done.append((source, target))
+    except OSError:
+        for source, target in reversed(done):
+            os.rename(f"{top}/{target}", f"{top}/{source}")
+        raise
+
+
+def check_boot(root, cfg):
+    """Chaque noyau du menu existe dans la copie, sous le nom definitif « @ »."""
+    entries = re.findall(r"^\s*(?:linux|initrd)\s+(\S+)", cfg, re.M)
+    ours = [e for e in entries if e.startswith("/@/boot/")]
+    if not any("vmlinuz" in e for e in ours):
+        raise RuntimeError("grub.cfg: aucun noyau de /@/boot")
+    for entry in ours:
+        path = root + entry[len("/@"):]
+        full = "vmlinuz" in entry or "initrd.img" in entry
+        if not os.path.isfile(path) or (full and os.path.getsize(path) < 1_000_000):
+            raise RuntimeError(f"grub.cfg: {entry} absent ou incomplet")
+
+
+# --- Premier demarrage -------------------------------------------------------------
+
+def session_open():
+    try:
+        sessions = json.loads(output("loginctl", "list-sessions", "--output=json") or "[]")
+    except ValueError:
+        return False
+    return any(HUMAN_MIN <= int(s.get("uid", 0)) for s in sessions)
+
+
+def finish():
+    state = json.loads(read(f"{STATE_DIR}/state.json"))
+    device, subvol = mount_source("/")
+    if subvol != "@":
+        return 0
+    # Quelqu'un est entre: le nouveau systeme et son compte marchent.
+    while not session_open():
+        time.sleep(10)
+    time.sleep(30)
+    os.unshare(os.CLONE_NEWNS)
+    run("mount", "--make-rprivate", "/")
+    os.makedirs(TOP, mode=0o700, exist_ok=True)
+    run("mount", "-o", "subvolid=5", device, TOP)
+    failed = []
+    for name in state.get("delete", []):
+        path = f"{TOP}/{name}"
+        if DELETABLE.match(name) and os.path.isdir(path):
+            delete_subvolume(path, check=False)
+            if os.path.isdir(path):
+                failed.append(name)
+            else:
+                say(f"supprime: {name}")
+    run("umount", TOP, check=False)
+    if failed:
+        say(f"non supprimes, nouvel essai au prochain demarrage: {' '.join(failed)}")
+        return 1
+    if state.get("mode") == "erase":
+        run("update-grub", check=False, quiet=True)
+    shutil.rmtree(STATE_DIR, ignore_errors=True)
+    for path in (f"/etc/systemd/system/graphical.target.wants/{UNIT}", f"/etc/systemd/system/{UNIT}"):
+        if os.path.lexists(path):
+            os.unlink(path)
+    run("systemctl", "daemon-reload", check=False)
+    return 0
+
+
+# --- Entree -------------------------------------------------------------------------
+
+def interrupted(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="auxinux-reset")
+    sub = parser.add_subparsers(dest="mode", required=True)
+    for name in ("keep", "erase"):
+        p = sub.add_parser(name)
+        p.add_argument("--no-update", action="store_true")
+        if name == "erase":
+            p.add_argument("--user", required=True)
+            p.add_argument("--full-name", default="")
+    sub.add_parser("finish")
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0:
+        say(t("Cette action exige les droits administrateur: sudo auxi reset",
+              "This action requires administrator rights: sudo auxi reset"))
+        return 77
+    # Un environnement choisi par la personne ne doit rien changer ici.
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    os.umask(0o022)
+    if args.mode == "finish":
+        return finish()
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupted)
+    lock = open("/run/auxinux-reset.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        say(t("Une réinitialisation est déjà en cours.", "A reset is already running."))
+        return 75
+    try:
+        password = None
+        if args.mode == "erase":
+            password = sys.stdin.readline().rstrip("\n")
+            if not password:
+                raise Refusal(t("Mot de passe du nouveau compte absent.", "The new account has no password."))
+        device = preflight()
+        reset = Reset(args.mode, device, getattr(args, "user", None), getattr(args, "full_name", ""), password,
+                      not args.no_update)
+        reset.go()
+    except Refusal as e:
+        say(str(e))
+        return 65
+    except KeyboardInterrupt:
+        say(t("Réinitialisation annulée: rien n'a été modifié.", "Reset cancelled: nothing was changed."))
+        return 130
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        say(str(e))
+        say(t("Réinitialisation impossible: votre système n'a pas été modifié.",
+              "The reset failed: your system was not changed."))
+        return 70
+    say(t("Réinitialisation prête. Redémarrez l'ordinateur pour l'appliquer.",
+          "The reset is ready. Restart the computer to apply it."))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

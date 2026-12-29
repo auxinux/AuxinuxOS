@@ -24,6 +24,7 @@ mod popular;
 mod progress;
 mod profile;
 mod recovery;
+mod reset;
 mod session;
 mod shots;
 mod sources;

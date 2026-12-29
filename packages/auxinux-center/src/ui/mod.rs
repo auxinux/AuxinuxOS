@@ -236,10 +236,22 @@ pub enum Message {
     ConfirmRollback(Option<u32>),
     ToggleAllSnapshots,
     Rollback(u32),
-    /// Suppression d'un point (0.7.0): confirmation sur la fiche, puis
-    /// `auxi snapshots delete`.
-    ConfirmDeleteSnapshot(Option<u32>),
-    DeleteSnapshot(u32),
+    /// Suppression de points (0.7.0; plusieurs a la fois depuis la 0.7.2):
+    /// cases a cocher, confirmation, puis un seul `auxi snapshots delete`.
+    SelectSnapshot(u32, bool),
+    SelectAllSnapshots(bool),
+    ConfirmDeleteSnapshots(bool),
+    DeleteSnapshots,
+
+    // Reinitialisation (page Restauration, voir crate::reset)
+    ResetChoose(Option<crate::reset::Version>),
+    ResetFullName(String),
+    ResetUser(String),
+    ResetPassword(String),
+    ResetPasswordAgain(String),
+    ResetUnderstood(bool),
+    ResetStart,
+    Restart,
 
     // Sources
     RefreshSources,
@@ -366,7 +378,15 @@ pub struct App {
     snapshot_description: String,
     /// Instantane dont la restauration attend confirmation.
     pending_rollback: Option<u32>,
-    pending_delete: Option<u32>,
+    /// Points coches pour la suppression.
+    selected_snapshots: std::collections::BTreeSet<u32>,
+    /// La suppression des points coches attend confirmation.
+    pending_delete: bool,
+    /// Version de la reinitialisation dont le formulaire est ouvert.
+    reset: Option<crate::reset::Version>,
+    reset_account: crate::reset::Compte,
+    /// « Je comprends que tout sera efface » est coche.
+    reset_understood: bool,
     /// Montrer tous les points, et non les plus recents seulement.
     recovery_show_all: bool,
 
@@ -775,7 +795,11 @@ impl Application for App {
             recovery: Loading::Idle,
             snapshot_description: String::new(),
             pending_rollback: None,
-            pending_delete: None,
+            selected_snapshots: Default::default(),
+            pending_delete: false,
+            reset: None,
+            reset_account: Default::default(),
+            reset_understood: false,
             recovery_show_all: false,
             apt_sources: Loading::Idle,
             presets: Vec::new(),
@@ -1318,6 +1342,13 @@ impl Application for App {
             Message::RefreshRecovery => self.load_recovery(),
             Message::RecoveryLoaded(state) => {
                 self.finish();
+                // Un point coche a pu partir entre-temps (menage de snapper).
+                let ok = crate::recovery::supprimables(
+                    &crate::recovery::points(&state.snapshots),
+                    state.demarre_sur,
+                );
+                self.selected_snapshots.retain(|n| ok.contains(n));
+                self.pending_delete &= !self.selected_snapshots.is_empty();
                 self.recovery = Loading::Ready(state);
                 Task::none()
             }
@@ -1338,7 +1369,8 @@ impl Application for App {
             Message::ConfirmRollback(number) => {
                 // Une restauration ne doit jamais partir d'un seul clic: elle
                 // remplace la racine du systeme.
-                self.pending_delete = None;
+                self.pending_delete = false;
+                self.reset = None;
                 self.pending_rollback = number;
                 Task::none()
             }
@@ -1351,16 +1383,100 @@ impl Application for App {
                 self.start();
                 background(move || crate::recovery::rollback(number), Message::Done)
             }
-            Message::ConfirmDeleteSnapshot(number) => {
-                // Une seule question ouverte a la fois sur la page.
-                self.pending_rollback = None;
-                self.pending_delete = number;
+            Message::SelectSnapshot(number, on) => {
+                // La question posee portait sur une autre selection.
+                self.pending_delete = false;
+                if on {
+                    self.selected_snapshots.insert(number);
+                } else {
+                    self.selected_snapshots.remove(&number);
+                }
                 Task::none()
             }
-            Message::DeleteSnapshot(number) => {
-                self.pending_delete = None;
+            Message::SelectAllSnapshots(on) => {
+                self.pending_delete = false;
+                self.selected_snapshots.clear();
+                if on {
+                    if let Some(state) = self.recovery.ready() {
+                        self.selected_snapshots.extend(crate::recovery::supprimables(
+                            &crate::recovery::points(&state.snapshots),
+                            state.demarre_sur,
+                        ));
+                    }
+                    // Rien n'est coche sans etre visible.
+                    self.recovery_show_all = true;
+                }
+                Task::none()
+            }
+            Message::ConfirmDeleteSnapshots(ask) => {
+                // Une seule question ouverte a la fois sur la page.
+                self.pending_rollback = None;
+                self.reset = None;
+                self.pending_delete = ask && !self.selected_snapshots.is_empty();
+                Task::none()
+            }
+            Message::DeleteSnapshots => {
+                self.pending_delete = false;
+                let numbers: Vec<u32> =
+                    std::mem::take(&mut self.selected_snapshots).into_iter().collect();
+                if numbers.is_empty() {
+                    return Task::none();
+                }
                 self.start();
-                background(move || crate::recovery::delete_snapshot(number), Message::Done)
+                background(move || crate::recovery::delete_snapshots(&numbers), Message::Done)
+            }
+
+            // --- Reinitialisation ---
+            Message::ResetChoose(version) => {
+                self.pending_rollback = None;
+                self.pending_delete = false;
+                self.reset = version;
+                self.reset_account = Default::default();
+                self.reset_understood = false;
+                Task::none()
+            }
+            Message::ResetFullName(v) => {
+                self.reset_account.nom_complet = v;
+                Task::none()
+            }
+            Message::ResetUser(v) => {
+                self.reset_account.utilisateur = v;
+                Task::none()
+            }
+            Message::ResetPassword(v) => {
+                self.reset_account.mot_de_passe = v;
+                Task::none()
+            }
+            Message::ResetPasswordAgain(v) => {
+                self.reset_account.confirmation = v;
+                Task::none()
+            }
+            Message::ResetUnderstood(v) => {
+                self.reset_understood = v;
+                Task::none()
+            }
+            Message::ResetStart => {
+                let account = std::mem::take(&mut self.reset_account);
+                match self.reset.take() {
+                    Some(crate::reset::Version::Garder) => self.launch(
+                        t!("Réinitialisation d'AuxiNux OS", "Resetting AuxiNux OS").into(),
+                        crate::reset::keep,
+                    ),
+                    Some(crate::reset::Version::Effacer)
+                        if self.reset_understood && account.probleme().is_none() =>
+                    {
+                        self.reset_understood = false;
+                        self.launch(
+                            t!("Réinitialisation d'AuxiNux OS", "Resetting AuxiNux OS").into(),
+                            move |on_line| crate::reset::erase(&account, on_line),
+                        )
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::Restart => {
+                self.start();
+                background(crate::reset::restart, Message::Done)
             }
 
             // --- Sources ---

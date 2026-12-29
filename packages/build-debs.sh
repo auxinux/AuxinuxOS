@@ -8,7 +8,7 @@
 # meme cle de signature), ils suivent la mise a jour du systeme.
 #
 #   auxi_<V>_all.deb            /usr/bin/auxi, le bouclier apt, le hook
-#                               d'instantane
+#                               d'instantane, la reinitialisation
 #   auxinux-center_<V>_<ARCH>.deb le Center, ses deux helpers, son action polkit,
 #                               l'assistant des .exe (amd64 seulement), les
 #                               dossiers personnels. ARCH = architecture native
@@ -120,6 +120,8 @@ AUXI_ROOT="${WORK}/auxi"
 install -D -m 0755 "${AUXI_DIR}/auxi" "${AUXI_ROOT}/usr/bin/auxi"
 install -D -m 0755 "${AUXI_DIR}/apt-wrapper" "${AUXI_ROOT}/usr/lib/auxinux/wrappers/apt-wrapper"
 install -D -m 0755 "${AUXI_DIR}/apt-snapshot-hook" "${AUXI_ROOT}/usr/lib/auxinux/apt-snapshot-hook"
+# Reinitialisation (0.7.2): appelee par `auxi reset` et par le Center.
+install -D -m 0755 "${AUXI_DIR}/auxinux-reset" "${AUXI_ROOT}/usr/libexec/auxinux/auxinux-reset"
 install -d -m 0755 "${AUXI_ROOT}/DEBIAN"
 cat >"${AUXI_ROOT}/DEBIAN/control" <<EOF
 Package: auxi
@@ -128,7 +130,7 @@ Architecture: all
 Maintainer: ${MAINTAINER}
 Section: admin
 Priority: optional
-Depends: apt
+Depends: apt, python3
 Recommends: flatpak, snapper, grub-common
 Homepage: ${HOMEPAGE}
 Description: commande d'administration d'AuxiNux OS
@@ -304,7 +306,7 @@ NOTES="$(sed -e '/^[[:space:]]*$/d' -e 's/^/ /' "${RELEASE_DIR}/NOUVEAUTES")"
 # tire les applications AuxiNux; la version arm64 seulement ce qui existe en
 # arm64 (les applications y entreront avec leurs paquets arm64).
 REL_DEPENDS="auxi (>= ${VERSION}), auxinux-center (>= ${VERSION}), auxinuxos-agent-update (>= ${VERSION})"
-REL_DEPENDS="${REL_DEPENDS}, kernel-auxinuxos, auxinux-shell (>= 0.3.37)"
+REL_DEPENDS="${REL_DEPENDS}, kernel-auxinuxos, auxinux-shell (>= 0.3.38)"
 # Applications AuxiNux publiees pour les deux architectures (arm64 depuis le
 # 2026-10-26).
 REL_DEPENDS="${REL_DEPENDS}, auxitext, auxipak (>= 1.0.11)"

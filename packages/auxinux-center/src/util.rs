@@ -159,11 +159,22 @@ pub fn run_pkexec(args: &[&str]) -> Output {
 /// Les retours chariot comptent comme des fins de ligne: c'est ainsi que
 /// flatpak et wget redessinent leur ligne d'avancement.
 pub fn run_streaming(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) -> Output {
+    run_streaming_input(cmd, args, None, on_line)
+}
+
+/// `run_streaming`, avec un texte donne sur l'entree standard (mot de passe
+/// d'un nouveau compte: jamais sur la ligne de commande).
+pub fn run_streaming_input(
+    cmd: &str,
+    args: &[&str],
+    input: Option<&str>,
+    on_line: &mut dyn FnMut(&str),
+) -> Output {
     let spawned = Command::new(cmd)
         .args(args)
         // Personne ne peut repondre a une question: une entree fermee la fait
         // echouer tout de suite au lieu de bloquer l'operation indefiniment.
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
@@ -180,6 +191,13 @@ pub fn run_streaming(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) ->
             };
         }
     };
+
+    // Quelques octets: ils tiennent dans le tube, l'ecriture ne bloque pas
+    // meme si le programme ne les lit qu'apres l'autorisation.
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        use std::io::Write;
+        let _ = stdin.write_all(text.as_bytes());
+    }
 
     let (tx, rx) = mpsc::channel::<(bool, String)>();
     let mut readers = Vec::new();
