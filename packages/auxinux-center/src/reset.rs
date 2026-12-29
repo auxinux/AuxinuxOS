@@ -67,8 +67,10 @@ impl Compte {
     }
 }
 
+/// PC seulement: la reinitialisation n'a jamais ete essayee sur un ordinateur
+/// ARM, ou une erreur la rendrait indemarrable (auxinux-reset refuse aussi).
 pub fn installed() -> bool {
-    std::path::Path::new(HELPER).exists()
+    cfg!(target_arch = "x86_64") && std::path::Path::new(HELPER).exists()
 }
 
 pub fn pending() -> bool {

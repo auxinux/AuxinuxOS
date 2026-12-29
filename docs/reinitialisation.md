@@ -23,7 +23,9 @@ terminal. Aucune clé USB n'est nécessaire.
    provisoire, à côté du système en cours ;
 2. y installe les mises à jour, s'il y a Internet et 5 Go libres. En cas
    d'échec, il repart d'une copie neuve et les mises à jour seront proposées
-   après le redémarrage ;
+   après le redémarrage.
+   Dans tous les cas, les dossiers du système sont rendus à root (faille des
+   ISO d'avant le 18 décembre 2026, que l'état d'origine peut encore porter) ;
 3. y pose les comptes et les réglages gardés, ou crée le nouveau compte ;
 4. génère le menu GRUB et vérifie que chaque noyau du menu existe ;
 5. échange les sous-volumes par des renommages, défaits au premier échec.
