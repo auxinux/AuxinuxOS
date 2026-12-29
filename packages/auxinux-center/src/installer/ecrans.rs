@@ -832,6 +832,7 @@ impl App {
             let sortie = crate::util::run_streaming(
                 systeme::MOTEUR,
                 &[chemin.to_string_lossy().as_ref()],
+                None,
                 &mut |l| {
                     if let Some(m) = l.strip_prefix("auxinux-erreur:") {
                         erreur = m.to_string();

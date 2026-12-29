@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 
 use crate::model::ActionResult;
-use crate::util::{run_streaming_input, Output};
+use crate::util::{run_streaming, Output};
 
 /// Lignes gardees pour expliquer un echec.
 const RECENT_LINES: usize = 8;
@@ -185,7 +185,7 @@ fn run_tracked(
     on_line: &mut dyn FnMut(&str),
 ) -> (Output, Vec<String>) {
     let mut recent: VecDeque<String> = VecDeque::with_capacity(RECENT_LINES);
-    let out = run_streaming_input(cmd, args, input, &mut |line| {
+    let out = run_streaming(cmd, args, input, &mut |line| {
         if let Parsed::Log(text) = parse(line) {
             if !text.trim().is_empty() {
                 if recent.len() == RECENT_LINES {

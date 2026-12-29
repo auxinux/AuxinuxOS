@@ -749,6 +749,7 @@ run_reset() {
     exit 64
   fi
   require_root_for_config reset "$@"
+  refuse_reset_pending
   if [[ "${mode}" == keep ]]; then
     say "Le système revient à son état d'origine, mis à jour. Gardés: comptes, fichiers personnels, applications Flatpak, nom de l'ordinateur, Wi-Fi. Retirés: applications DEB et réglages du système." \
         "The system goes back to its original state, up to date. Kept: accounts, personal files, Flatpak applications, computer name, Wi-Fi. Removed: DEB applications and system settings."
@@ -1205,13 +1206,13 @@ release_candidate() {
 
 # « AuxiNux OS 0.2.1, edition du ... » (resume du paquet candidat).
 release_summary() {
-  LC_ALL=C apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
+  LC_ALL=C.UTF-8 apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
     | sed -n 's/^Description: *//p' | head -n1 || true
 }
 
 # Nouveautes du paquet candidat, une par ligne.
 release_notes() {
-  LC_ALL=C apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
+  LC_ALL=C.UTF-8 apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
     | awk '/^Description:/ { d = 1; next } d && /^ / { sub(/^ /, ""); if ($0 != ".") print; next } d { exit }' || true
 }
 

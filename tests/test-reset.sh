@@ -152,6 +152,12 @@ class Files(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 reset.check_boot(self.top, bad)
 
+    def test_session_open(self):
+        root = "      3    0 root  -     769 user-early    ttyS0 no -\n      4  104 sddm  seat0 812 greeter tty1 no -\n"
+        self.assertFalse(reset.session_open(""))
+        self.assertFalse(reset.session_open(root))
+        self.assertTrue(reset.session_open(root + "      5 1000 marie seat0 948 user tty1 no -\n"))
+
     def test_deletable(self):
         for name in ("@.rollback-20261229-101010", "@home.reset-20261229-101010", "@snapshots.restore-20261229-101010"):
             self.assertTrue(reset.DELETABLE.match(name), name)

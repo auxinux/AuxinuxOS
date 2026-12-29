@@ -86,7 +86,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             }
             let recent = points.iter().find(|p| p.origine != Origine::Installation).map(|p| p.number);
             let original = points.iter().any(|p| p.origine == Origine::Installation);
-            let caches = points.len().saturating_sub(VISIBLES);
+            // L'etat d'origine, toujours affiche, n'est pas un point cache.
+            let caches =
+                points.iter().skip(VISIBLES).filter(|p| p.origine != Origine::Installation).count();
             for (i, point) in points.into_iter().enumerate() {
                 // L'etat d'origine reste toujours visible: c'est le retour
                 // ultime, celui qu'on cherche quand tout le reste a echoue.
@@ -105,6 +107,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
                             "Afficher seulement les plus récents",
                             "Show only the most recent"
                         ).to_string()
+                    } else if caches == 1 {
+                        t!("Afficher l'autre point", "Show the other point").to_string()
                     } else {
                         tf!("Afficher les {caches} autres points", "Show the {caches} other points")
                     })

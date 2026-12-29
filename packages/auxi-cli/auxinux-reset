@@ -361,7 +361,11 @@ class Reset:
     def mount_root(self):
         options = "noatime,compress=zstd:1"
         run("mount", "-o", f"subvol={self.new},{options}", self.device, ROOT)
-        volumes = dict(self.replacements) if self.mode == "erase" else {"@var_cache": "@var_cache"}
+        # « keep »: journaux et caches sont ceux de la machine (apt refuse de
+        # travailler sans /var/log/apt); jamais /home, qu'aucun paquet ne doit
+        # pouvoir toucher.
+        volumes = dict(self.replacements) if self.mode == "erase" else {
+            name: name for name in ("@var_log", "@var_cache", "@var_tmp")}
         for name, target in DATA.items():
             if name in volumes and os.path.isdir(f"{TOP}/{volumes[name]}"):
                 os.makedirs(ROOT + target, exist_ok=True)
@@ -446,7 +450,7 @@ class Reset:
             for folder, dirs, _files in os.walk(target):
                 depth = folder[len(target):].count("/")
                 dirs[:] = [d for d in dirs if depth < 2 and not os.path.islink(f"{folder}/{d}")
-                           and not d.startswith("systemd-private-") and folder + "/" + d != "/var/log/journal"]
+                           and folder != "/var/log/journal"]
                 if folder == target or name == "@var_tmp":
                     continue
                 st = os.stat(folder)
@@ -535,6 +539,8 @@ class Reset:
         for folder in ("/etc/NetworkManager/system-connections", "/var/lib/bluetooth", "/var/lib/AccountsService",
                        "/var/lib/fprint"):
             replace_tree(folder)
+        # L'ecran de connexion repropose la personne et le bureau d'avant.
+        copy("/var/lib/sddm/state.conf")
         for name in os.listdir("/etc/ssh") if os.path.isdir("/etc/ssh") else []:
             if name.startswith("ssh_host_"):
                 copy(f"/etc/ssh/{name}")
@@ -795,12 +801,11 @@ def check_boot(root, cfg):
 
 # --- Premier demarrage -------------------------------------------------------------
 
-def session_open():
-    try:
-        sessions = json.loads(output("loginctl", "list-sessions", "--output=json") or "[]")
-    except ValueError:
-        return False
-    return any(HUMAN_MIN <= int(s.get("uid", 0)) for s in sessions)
+def session_open(listing=None):
+    """Une personne a-t-elle ouvert sa session? (colonnes: numero, UID, nom...)"""
+    # Pas de JSON: « list-sessions --output=json » rend quand meme du texte.
+    listing = output("loginctl", "list-sessions", "--no-legend") if listing is None else listing
+    return any(len(f) > 1 and is_human(f[1]) for f in map(str.split, listing.splitlines()))
 
 
 def finish():
