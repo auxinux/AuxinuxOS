@@ -43,7 +43,7 @@ btrfs() {
   fi
   case "${2:-}" in
     snapshot) mkdir -p "${4:-}" ;;   # btrfs subvolume snapshot SRC DEST
-    delete)   rm -rf "${3:?}" ;;     # btrfs subvolume delete CHEMIN
+    delete)   rm -rf -- "${@: -1}" ;; # btrfs subvolume delete [--recursive] CHEMIN
   esac
   return 0
 }

@@ -19,7 +19,7 @@ installation sous le minimum.
 
 ## État
 
-**0.7.1**, publiée le 2026-12-28. Les
+**0.7.2**, publiée le 2026-12-29 par les mises à jour (dernière ISO : 0.7.1). Les
 versions, leurs dates et leur suivi sont dans [`cycle.md`](cycle.md). Voir aussi
 [les limites connues](docs/limitations.md).
 

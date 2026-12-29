@@ -113,7 +113,7 @@ l'identifiant réellement visé sous chaque fiche.
 | Applications | rayons, recherche, fiche détaillée (captures, FR/EN), installation, ouverture, désinstallation, bascule Flathub/DEB |
 | Mises à jour | applications une à une (nouveautés, tailles) et système en un bloc, via `auxi upgrade` (donc avec instantané) |
 | Santé | disque, mémoire, services en échec, mises à jour, restauration, démarrage |
-| Restauration | instantanés BTRFS : lister, créer, revenir en arrière |
+| Restauration | instantanés BTRFS : lister, créer, revenir en arrière, en supprimer plusieurs ; [réinitialiser le système](reinitialisation.md) |
 | Sources | dépôts APT, dépôts connus, remotes Flatpak |
 | Réglages | politique APT, **profil d'usage** (bureautique / multimédia / jeu) et accès aux réglages du bureau |
 

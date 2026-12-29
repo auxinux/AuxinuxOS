@@ -215,7 +215,9 @@ def start(name, argv):
         args += ["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"]
     # detect-zeroes=unmap: le fichier d'echange (des Go de zeros) ne coute
     # aucune ecriture sur l'hote, dont le RAID5 mecanique sature vite.
-    dopts = "format=raw,cache=unsafe,aio=threads,discard=unmap,detect-zeroes=unmap"
+    # .qcow2: copie jetable d'un disque deja installe (qemu-img create -b).
+    dopts = "format=%s,cache=unsafe,aio=threads,discard=unmap,detect-zeroes=unmap" % (
+        "qcow2" if a.disk and a.disk.endswith(".qcow2") else "raw")
     if a.diskif == "nvme":
         args += ["-drive", "file=%s,if=none,id=d0,%s" % (a.disk, dopts),
                  "-device", "nvme,serial=AUXE2E0001,drive=d0,bootindex=1"]

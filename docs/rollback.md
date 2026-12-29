@@ -146,6 +146,19 @@ sudo auxi rollback-cleanup --yes  # sans confirmation
 Ne les supprimer qu'**après** avoir vérifié que le système restauré démarre :
 c'est le seul recours si la restauration s'avère pire que la panne.
 
+## Supprimer des points
+
+```bash
+sudo auxi snapshots delete 5 7 12
+```
+
+Ou dans le centre de contrôle, page Restauration, en cochant les points. Trois
+ne partent jamais : l'état d'origine (« Installation initiale »), le point le
+plus récent et celui sur lequel la machine a démarré. Un seul refus, et rien
+n'est supprimé.
+
+Pour repartir d'un système neuf, voir [la réinitialisation](reinitialisation.md).
+
 ## Provenance de grub-btrfs
 
 `grub-btrfs` **n'est pas un paquet Debian 13**. Les douze autres composants de

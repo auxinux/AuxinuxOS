@@ -158,12 +158,20 @@ pub fn run_pkexec(args: &[&str]) -> Output {
 ///
 /// Les retours chariot comptent comme des fins de ligne: c'est ainsi que
 /// flatpak et wget redessinent leur ligne d'avancement.
-pub fn run_streaming(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) -> Output {
+///
+/// `input`: texte donne sur l'entree standard (mot de passe d'un nouveau compte:
+/// jamais sur la ligne de commande).
+pub fn run_streaming(
+    cmd: &str,
+    args: &[&str],
+    input: Option<&str>,
+    on_line: &mut dyn FnMut(&str),
+) -> Output {
     let spawned = Command::new(cmd)
         .args(args)
         // Personne ne peut repondre a une question: une entree fermee la fait
         // echouer tout de suite au lieu de bloquer l'operation indefiniment.
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
@@ -180,6 +188,13 @@ pub fn run_streaming(cmd: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) ->
             };
         }
     };
+
+    // Quelques octets: ils tiennent dans le tube, l'ecriture ne bloque pas
+    // meme si le programme ne les lit qu'apres l'autorisation.
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        use std::io::Write;
+        let _ = stdin.write_all(text.as_bytes());
+    }
 
     let (tx, rx) = mpsc::channel::<(bool, String)>();
     let mut readers = Vec::new();
@@ -293,7 +308,7 @@ mod tests {
         let mut seen = Vec::new();
         let out = run_streaming(
             "sh",
-            &["-c", "echo un; echo deux >&2; printf 'trois\\rquatre'; exit 3"],
+            &["-c", "echo un; echo deux >&2; printf 'trois\\rquatre'; exit 3"], None,
             &mut |l| seen.push(l.to_string()),
         );
         assert!(!out.ok);
@@ -307,7 +322,7 @@ mod tests {
     #[test]
     fn streaming_reports_a_missing_program() {
         let mut seen = Vec::new();
-        let out = run_streaming("auxinux-programme-absent", &[], &mut |l| seen.push(l.to_string()));
+        let out = run_streaming("auxinux-programme-absent", &[], None, &mut |l| seen.push(l.to_string()));
         assert!(!out.ok);
         assert_eq!(out.code, None);
         assert_eq!(seen.len(), 1);
@@ -319,7 +334,7 @@ mod tests {
     fn streaming_ends_with_the_program_not_with_its_pipes() {
         let start = std::time::Instant::now();
         let mut lines = Vec::new();
-        let out = run_streaming("sh", &["-c", "sleep 30 & echo fini; exit 3"], &mut |l| lines.push(l.to_string()));
+        let out = run_streaming("sh", &["-c", "sleep 30 & echo fini; exit 3"], None, &mut |l| lines.push(l.to_string()));
         assert!(start.elapsed() < std::time::Duration::from_secs(15), "attente de la fermeture du tube");
         assert_eq!(out.code, Some(3));
         assert_eq!(lines, vec!["fini"]);
@@ -329,7 +344,7 @@ mod tests {
     fn streaming_does_not_wait_for_input() {
         // `read` sur une entree fermee rend immediatement: le test se
         // bloquerait si l'entree standard etait heritee d'un terminal.
-        let out = run_streaming("sh", &["-c", "read x; echo fin"], &mut |_| {});
+        let out = run_streaming("sh", &["-c", "read x; echo fin"], None, &mut |_| {});
         assert!(out.stdout.contains("fin"));
     }
 }

@@ -91,9 +91,10 @@ Usage:
   auxi clean
   auxi autoclean
   auxi snapshot [DESCRIPTION]
-  auxi snapshots [delete NUMBER]
+  auxi snapshots [delete NUMBER...]
   auxi rollback [NUMBER] [--yes]
   auxi rollback-cleanup [--yes]
+  auxi reset keep|erase
   auxi set apt=true|false
   auxi set deb=true|false
   auxi status
@@ -117,6 +118,11 @@ Shell dependencies, altered files, interrupted installations, third-party APT
 repositories) without changing anything; repair fixes what can be fixed, after
 a named snapshot. sources lists the third-party APT repositories (neither
 Debian, AuxiNux nor Brave).
+
+reset puts the system back to its original state, then updates it: keep keeps
+accounts, personal files and Flatpak applications; erase removes everything
+(accounts included), as after a new installation, and only keeps the computer
+name. Takes effect at the next restart.
 
 apt and apt-get work directly (since AuxiNux OS 0.7.0): every transaction
 takes a snapshot first, and the kernel, AuxiNux Shell and the control center
@@ -152,9 +158,10 @@ Usage:
   auxi clean
   auxi autoclean
   auxi snapshot [DESCRIPTION]
-  auxi snapshots [delete NUMÉRO]
+  auxi snapshots [delete NUMÉRO...]
   auxi rollback [NUMÉRO] [--yes]
   auxi rollback-cleanup [--yes]
+  auxi reset keep|erase
   auxi set apt=true|false
   auxi set deb=true|false
   auxi status
@@ -179,6 +186,11 @@ d'AuxiNux Shell, fichiers altérés, installations interrompues, dépôts APT
 tiers) sans rien modifier; repair corrige ce qui peut l'être, après un
 instantané nommé. sources liste les dépôts APT tiers (ni Debian, ni AuxiNux,
 ni Brave).
+
+reset remet le système dans son état d'origine, puis le met à jour: keep garde
+les comptes, les fichiers personnels et les applications Flatpak; erase efface
+tout (comptes compris), comme après une nouvelle installation, et ne garde que
+le nom de l'ordinateur. Prend effet au prochain redémarrage.
 
 apt et apt-get fonctionnent directement (depuis AuxiNux OS 0.7.0): chaque
 transaction pose d'abord un instantané, et le noyau, AuxiNux Shell et le
@@ -603,32 +615,41 @@ run_snapshot_list() {
   case "${1:-}" in
     "") snapper -c "${SNAPPER_CONFIG}" list ;;
     delete) shift; run_snapshot_delete "$@" ;;
-    *) say_err "Usage: auxi snapshots [delete NUMÉRO]" "Usage: auxi snapshots [delete NUMBER]"; exit 64 ;;
+    *) say_err "Usage: auxi snapshots [delete NUMÉRO...]" "Usage: auxi snapshots [delete NUMBER...]"; exit 64 ;;
   esac
 }
 
-# auxi snapshots delete NUMERO (0.7.0, page Restauration du centre): libere la
-# place d'un point de restauration. Snapper le permet deja; ce que ce
+# auxi snapshots delete NUMERO... (0.7.0; plusieurs a la fois depuis la 0.7.2):
+# libere la place de points de restauration. Snapper le permet deja; ce que ce
 # chemin ajoute, ce sont les refus qui protegent le retour en arriere:
 #   - jamais l'etat d'origine (« Installation initiale »): c'est le recours
-#     ultime, celui qu'on cherche quand tout le reste a echoue;
+#     ultime, et la base de `auxi reset`;
+#   - jamais le point le plus RECENT (demande d'aporler, 2026-12-29: « sauf la
+#     derniere »): il reste toujours un retour en arriere proche;
 #   - jamais l'instantane sur lequel la machine a demarre (menu GRUB);
 #   - un point « pre » emporte son « post » (la paire n'a plus de sens seule,
 #     et le centre n'affiche que le « pre »).
+# Tout est verifie AVANT de supprimer quoi que ce soit: un seul refus, et rien
+# ne part.
 run_snapshot_delete() {
   require_root_for_config snapshots delete "$@"
-  local number="${1:-}"
-  if [[ ! "${number}" =~ ^[0-9]+$ || "${number}" == 0 ]]; then
-    say_err "Numéro d'instantané invalide: ${number}" "Invalid snapshot number: ${number}"
+  refuse_reset_pending
+  if [[ "$#" -eq 0 ]]; then
+    say_err "Usage: auxi snapshots delete NUMÉRO..." "Usage: auxi snapshots delete NUMBER..."
     exit 64
   fi
-  # « 07 » et « 7 » sont le meme instantane: le refus ci-dessous compare du
-  # texte, la recherche dans la liste des nombres.
-  number="$((10#${number}))"
-  if [[ "${number}" -eq 0 ]]; then
-    say_err "Numéro d'instantané invalide: 0" "Invalid snapshot number: 0"
-    exit 64
-  fi
+  local number
+  local -a asked=()
+  for number in "$@"; do
+    # « 07 » et « 7 » sont le meme instantane: les refus ci-dessous comparent
+    # du texte, la recherche dans la liste des nombres.
+    if [[ ! "${number}" =~ ^[0-9]{1,9}$ ]] || [[ "$((10#${number}))" -eq 0 ]]; then
+      say_err "Numéro d'instantané invalide: ${number}" "Invalid snapshot number: ${number}"
+      exit 64
+    fi
+    number="$((10#${number}))"
+    [[ " ${asked[*]} " == *" ${number} "* ]] || asked+=("${number}")
+  done
   local cmdline="/proc/cmdline"
   [[ "${EUID}" -eq 0 || -z "${AUXI_PROC_CMDLINE:-}" ]] || cmdline="${AUXI_PROC_CMDLINE}"
   # Instantane sur lequel la machine a demarre (menu GRUB), s'il y en a un.
@@ -642,38 +663,126 @@ run_snapshot_delete() {
     say_err "Lecture des instantanés impossible." "Could not read the snapshots."
     exit 69
   }
+  # Le plus recent des points MONTRES par le centre (recovery.rs, points()):
+  # ni « post », ni instantane de demarrage, ni l'etat d'origine.
+  local latest
+  latest="$(awk -F',' '
+    NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+    $col["number"] + 0 == 0 || $col["type"] == "post" { next }
+    $col["description"] == "boot" || $col["description"] ~ /^"?Installation initiale/ { next }
+    $col["number"] + 0 > max { max = $col["number"] + 0 }
+    END { print max + 0 }' <<<"${csv}")"
   # Colonnes lues par leur NOM dans l'en-tete (leur ordre change entre les
   # versions de snapper), et la description en DERNIER champ utile: elle peut
   # contenir des virgules... sauf celles que le centre refuse a la creation.
-  local found desc posts
-  read -r found desc posts < <(awk -F',' -v n="${number}" '
-    NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
-    $col["number"] == n { found = 1; d = (col["description"] ? $col["description"] : "") }
-    col["pre-number"] && $col["pre-number"] == n && $col["type"] == "post" { p = p (p ? "," : "") $col["number"] }
-    END { gsub(/ /, "_", d); print (found ? "oui" : "non"), (d == "" ? "-" : d), (p == "" ? "-" : p) }' <<<"${csv}")
-  if [[ "${found}" != oui ]]; then
-    say_err "Instantané ${number} introuvable." "Snapshot ${number} not found."
-    exit 69
-  fi
-  if [[ "${desc}" == Installation_initiale* ]]; then
-    say_err "L'instantané ${number} est l'état d'origine du système: il est conservé." \
-            "Snapshot ${number} is the system's original state: it is kept."
-    exit 65
-  fi
-  local -a numbers=("${number}")
-  [[ "${posts}" == - ]] || IFS=',' read -ra numbers <<<"${number},${posts}"
-  # Le refus porte sur TOUT ce qui serait supprime: demarre sur le « post »
-  # 6, supprimer le « pre » 5 emportait aussi le 6.
-  local n
-  for n in "${numbers[@]}"; do
-    if [[ -n "${booted}" && "$((10#${n}))" -eq "$((10#${booted}))" ]]; then
-      say_err "Le système a démarré sur l'instantané ${n}: il ne peut pas être supprimé." \
-              "The system booted from snapshot ${n}: it cannot be deleted."
+  local -a numbers=() pair=()
+  local found desc posts n
+  for number in "${asked[@]}"; do
+    read -r found desc posts < <(awk -F',' -v n="${number}" '
+      NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+      $col["number"] == n { found = 1; d = (col["description"] ? $col["description"] : "") }
+      col["pre-number"] && $col["pre-number"] == n && $col["type"] == "post" { p = p (p ? "," : "") $col["number"] }
+      END { gsub(/ /, "_", d); print (found ? "oui" : "non"), (d == "" ? "-" : d), (p == "" ? "-" : p) }' <<<"${csv}")
+    if [[ "${found}" != oui ]]; then
+      say_err "Instantané ${number} introuvable." "Snapshot ${number} not found."
+      exit 69
+    fi
+    if [[ "${desc}" == Installation_initiale* ]]; then
+      say_err "L'instantané ${number} est l'état d'origine du système: il est conservé." \
+              "Snapshot ${number} is the system's original state: it is kept."
       exit 65
     fi
+    if [[ "${number}" -eq "${latest}" ]]; then
+      say_err "L'instantané ${number} est le plus récent: il est toujours conservé." \
+              "Snapshot ${number} is the most recent one: it is always kept."
+      exit 65
+    fi
+    pair=("${number}")
+    [[ "${posts}" == - ]] || IFS=',' read -ra pair <<<"${number},${posts}"
+    # Le refus porte sur TOUT ce qui serait supprime: demarre sur le « post »
+    # 6, supprimer le « pre » 5 emportait aussi le 6.
+    for n in "${pair[@]}"; do
+      if [[ -n "${booted}" && "$((10#${n}))" -eq "$((10#${booted}))" ]]; then
+        say_err "Le système a démarré sur l'instantané ${n}: il ne peut pas être supprimé." \
+                "The system booted from snapshot ${n}: it cannot be deleted."
+        exit 65
+      fi
+      [[ " ${numbers[*]} " == *" ${n} "* ]] || numbers+=("${n}")
+    done
   done
   snapper -c "${SNAPPER_CONFIG}" delete "${numbers[@]}"
-  say "Instantané ${number} supprimé." "Snapshot ${number} deleted."
+  if [[ "${#asked[@]}" -eq 1 ]]; then
+    say "Instantané ${asked[0]} supprimé." "Snapshot ${asked[0]} deleted."
+  else
+    say "${#asked[@]} instantanés supprimés: ${asked[*]}." "${#asked[@]} snapshots deleted: ${asked[*]}."
+  fi
+}
+
+# Reinitialisation prete, en attente d'un redemarrage: « @ » designe deja le
+# NOUVEAU systeme. Une restauration ou un menage de points agirait sur lui, ou
+# effacerait l'ancien avant que le nouveau ait demarre.
+refuse_reset_pending() {
+  [[ -e /run/auxinux/reset-pending ]] || return 0
+  say_err "Une réinitialisation est prête: redémarrez l'ordinateur d'abord." \
+          "A reset is ready: restart the computer first."
+  exit 65
+}
+
+# Reinitialisation du systeme (0.7.2). Tout le travail est dans
+# /usr/libexec/auxinux/auxinux-reset, que le centre appelle aussi: ici, les
+# questions posees dans un terminal.
+RESET_HELPER="/usr/libexec/auxinux/auxinux-reset"
+run_reset() {
+  local mode="${1:-}" user="" full_name="" password="" again="" answer word
+  case "${mode}" in
+    keep|erase) ;;
+    *)
+      say_err "Usage: sudo auxi reset keep     garde comptes, fichiers personnels et applications Flatpak" \
+              "Usage: sudo auxi reset keep     keeps accounts, personal files and Flatpak applications"
+      say_err "       sudo auxi reset erase    efface TOUT, comme après une nouvelle installation" \
+              "       sudo auxi reset erase    erases EVERYTHING, as after a new installation"
+      exit 64
+      ;;
+  esac
+  if [[ "$#" -gt 1 ]]; then
+    say_err "Argument inconnu: $2" "Unknown argument: $2"
+    exit 64
+  fi
+  require_root_for_config reset "$@"
+  refuse_reset_pending
+  if [[ "${mode}" == keep ]]; then
+    say "Le système revient à son état d'origine, mis à jour. Gardés: comptes, fichiers personnels, applications Flatpak, nom de l'ordinateur, Wi-Fi. Retirés: applications DEB et réglages du système." \
+        "The system goes back to its original state, up to date. Kept: accounts, personal files, Flatpak applications, computer name, Wi-Fi. Removed: DEB applications and system settings."
+    word="$(is_english && echo RESET || echo REINITIALISER)"
+  else
+    say "TOUT est effacé: comptes, fichiers personnels, applications, réglages et points de restauration. Seul le nom de l'ordinateur est gardé. Copiez d'abord vos fichiers sur un autre disque." \
+        "EVERYTHING is erased: accounts, personal files, applications, settings and restore points. Only the computer name is kept. Copy your files to another disk first."
+    word="$(is_english && echo ERASE || echo EFFACER)"
+  fi
+  say "Pour continuer, tapez ${word}:" "To continue, type ${word}:"
+  read -r answer || answer=""
+  if [[ "${answer}" != "${word}" ]]; then
+    say "Réinitialisation annulée." "Reset cancelled."
+    return 0
+  fi
+  if [[ "${mode}" == keep ]]; then
+    "${RESET_HELPER}" keep
+    return
+  fi
+  say "Nouveau compte. Nom complet:" "New account. Full name:"
+  read -r full_name || full_name=""
+  say "Nom d'utilisateur (minuscules, sans espace):" "User name (lowercase, no space):"
+  read -r user || user=""
+  say "Mot de passe:" "Password:"
+  read -rs password || password=""
+  say "Mot de passe, encore une fois:" "Password, once more:"
+  read -rs again || again=""
+  if [[ -z "${password}" || "${password}" != "${again}" ]]; then
+    say_err "Mots de passe vides ou différents: rien n'a été modifié." \
+            "Empty or different passwords: nothing was changed."
+    exit 65
+  fi
+  "${RESET_HELPER}" erase --user "${user}" --full-name "${full_name}" <<<"${password}"
 }
 
 # Restauration. Sur une disposition plate "@" (la notre), `snapper rollback`
@@ -707,6 +816,7 @@ reset_boot_state() {
 run_rollback() {
   require_snapshots
   require_root_for_config rollback "$@"
+  refuse_reset_pending
 
   local assume_yes=0
   local number=""
@@ -859,6 +969,7 @@ run_rollback() {
 # recopiees a la main.
 run_rollback_cleanup() {
   require_root_for_config rollback-cleanup "$@"
+  refuse_reset_pending
 
   local assume_yes=0 arg
   for arg in "$@"; do
@@ -938,7 +1049,10 @@ run_rollback_cleanup() {
 
   local failures=0
   for candidate in "${saved[@]}"; do
-    if btrfs subvolume delete "${candidate}" >/dev/null 2>&1; then
+    # --recursive: systemd cree /var/lib/machines et /var/lib/portables en
+    # sous-volumes, qui empechaient la suppression du systeme mis de cote.
+    if btrfs subvolume delete --recursive "${candidate}" >/dev/null 2>&1 ||
+       btrfs subvolume delete "${candidate}" >/dev/null 2>&1; then
       say "Supprimé: $(basename "${candidate}")" "Deleted: $(basename "${candidate}")"
     else
       failures=$((failures + 1))
@@ -1092,13 +1206,13 @@ release_candidate() {
 
 # « AuxiNux OS 0.2.1, edition du ... » (resume du paquet candidat).
 release_summary() {
-  LC_ALL=C apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
+  LC_ALL=C.UTF-8 apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
     | sed -n 's/^Description: *//p' | head -n1 || true
 }
 
 # Nouveautes du paquet candidat, une par ligne.
 release_notes() {
-  LC_ALL=C apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
+  LC_ALL=C.UTF-8 apt_cache show --no-all-versions auxinuxos-release 2>/dev/null \
     | awk '/^Description:/ { d = 1; next } d && /^ / { sub(/^ /, ""); if ($0 != ".") print; next } d { exit }' || true
 }
 
@@ -2608,6 +2722,9 @@ case "${1:-}" in
     ;;
   rollback-cleanup)
     shift; run_rollback_cleanup "$@"
+    ;;
+  reset)
+    shift; run_reset "$@"
     ;;
   set)
     shift

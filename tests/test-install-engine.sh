@@ -64,7 +64,10 @@ simuler() {
   # machine de test), arm64 pour l'Edition ARM (cas 7).
   AUXINUX_SIMULATION_CIBLE="${T}/cible" AUXINUX_SIMULATION_EFI="${EFI:-1}" \
     AUXINUX_SIMULATION_ARCH="${ARCH_SIM:-amd64}" \
-    bash "${ENGINE}" "${T}/config" --simuler >"${T}/out" 2>&1
+    bash "${ENGINE}" "${T}/config" --simuler 2>&1 | cat >"${T}/out"
+  # Par « cat »: il attend que le tee du moteur ait tout ecrit. Sans cela, un
+  # test sur machine chargee lisait parfois une sortie incomplete.
+  return "${PIPESTATUS[0]}"
 }
 
 fail=0
