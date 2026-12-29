@@ -38,6 +38,15 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.22" date="2026-12-29">
+      <description>
+        <p>
+          Security: resetting AuxiNux OS without an Internet connection on a
+          computer installed before December 18, 2026 no longer brings back
+          system folders owned by the first account.
+        </p>
+      </description>
+    </release>
     <release version="0.2.21" date="2026-12-29">
       <description>
         <p>

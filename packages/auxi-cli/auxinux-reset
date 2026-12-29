@@ -59,6 +59,7 @@ ROOT = WORK + "/root"
 PENDING = "/run/auxinux/reset-pending"
 STATE_DIR = "/var/lib/auxinux/reset"
 UNIT = "auxinux-reset-finish.service"
+FIX_OWNERS = "/usr/lib/auxinux/auxinux-fix-owners"
 # Sous-volumes de l'installateur (memes noms que mount.conf). « @swap » n'est
 # jamais touche.
 DATA = {"@home": "/home", "@var_log": "/var/log", "@var_cache": "/var/cache",
@@ -296,6 +297,10 @@ def snapshot_info(number, date, description):
 
 def preflight():
     """Verifications faites AVANT toute ecriture. Rend le peripherique racine."""
+    if os.uname().machine != "x86_64":
+        # Jamais essayee sur un ordinateur ARM, qu'une erreur rendrait indemarrable.
+        raise Refusal(t("La réinitialisation n'est pas encore offerte sur les ordinateurs ARM.",
+                        "Resetting is not available yet on ARM computers."))
     if os.path.exists(PENDING):
         raise Refusal(t("Une réinitialisation est déjà prête: redémarrez l'ordinateur pour l'appliquer.",
                         "A reset is already prepared: restart the computer to apply it."))
@@ -514,6 +519,22 @@ class Reset:
         run("btrfs", "subvolume", "snapshot", self.initial, f"{TOP}/{self.new}", quiet=True)
         self.mount_root()
 
+    def owners(self):
+        """Rend a root les dossiers du systeme (faille des ISO d'avant le 2026-12-18).
+
+        L'etat d'origine d'un ordinateur installe avant cette date la porte
+        encore. Les mises a jour la corrigent, mais elles peuvent manquer (pas
+        d'Internet, peu de place): le programme d'AUJOURD'HUI passe donc
+        toujours, dans la copie. Sans resultat, on s'arrete la: rien n'a
+        encore change sur l'ordinateur."""
+        script = read(FIX_OWNERS)
+        if script:
+            self.chroot("/bin/sh", "-s", "repair", data=script, check=False)
+        bad = not_root(ROOT)
+        if bad:
+            raise RuntimeError(t(f"dossiers du système au nom d'un compte ordinaire: {' '.join(bad)}",
+                                 f"system folders owned by an ordinary account: {' '.join(bad)}"))
+
     def identity(self):
         name = read("/etc/hostname").strip()
         if not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9.-]{0,61}[a-zA-Z0-9])?", name):
@@ -726,6 +747,7 @@ WantedBy=graphical.target
                           "Updates are not possible right now (Internet?): they will be offered after the restart."))
                     self.discard_root()
             step(t("Comptes et réglages", "Accounts and settings"))
+            self.owners()
             self.identity()
             self.keep() if self.mode == "keep" else self.erase()
             step(t("Menu de démarrage et vérifications", "Boot menu and checks"))
@@ -763,6 +785,11 @@ def replace_tree(folder):
         empty(ROOT + folder)
         os.makedirs(ROOT + folder, exist_ok=True)
         run("cp", "-a", f"{folder}/.", ROOT + folder)
+
+
+def not_root(root, owner=0):
+    """Ceux de /, /etc et /usr qui n'appartiennent pas a root."""
+    return [d for d in ("/", "/etc", "/usr") if os.stat(root + d).st_uid != owner]
 
 
 def delete_subvolume(path, check=True):

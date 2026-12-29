@@ -197,6 +197,18 @@ for pkg in "${CANDIDATES[@]}"; do
   echo "    ${pkg}: ${got:-(absent)}"
   [[ "${got}" == "${WANT[${pkg}]}" ]] || fail=1
 done
+# auxi est commun aux deux architectures, et le Center exige auxi de la MEME
+# version: publier l'un sans l'autre bloque les mises a jour de l'autre
+# architecture (Edition ARM bloquee de la 0.2.12 a la 0.2.21, vu le 2026-12-29).
+for other in amd64 arm64; do
+  [[ "${other}" != "${ARCH}" ]] || continue
+  other_index="$(curl -fsS "${BASE_URL}/dists/APPS/main/binary-${other}/Packages" || true)"
+  other_center="$(published_version auxinux-center "${other_index}")"
+  if [[ -n "${other_center}" && "${other_center}" != "$(published_version auxi "${other_index}")" ]]; then
+    echo "ATTENTION: ${other} est BLOQUE: auxinux-center ${other_center} y exige auxi ${other_center}." >&2
+    echo "  Publiez aussi auxinux-center ${VERSION} pour ${other} (--arch ${other})." >&2
+  fi
+done
 office="$(published_version auxinux-office "${INDEX}")"
 echo "    auxinux-office: ${office:-(absent)}"
 if [[ -n "${OFFICE_AVANT}" && -z "${office}" ]]; then

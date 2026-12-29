@@ -158,6 +158,48 @@ class Files(unittest.TestCase):
         self.assertFalse(reset.session_open(root))
         self.assertTrue(reset.session_open(root + "      5 1000 marie seat0 948 user tty1 no -\n"))
 
+    def test_owners(self):
+        """Etat d'origine d'avant le 2026-12-18: repare MEME sans mises a jour, sinon rien n'est mis en place."""
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(f"{root}/etc"); os.makedirs(f"{root}/usr")
+            self.assertEqual(reset.not_root(root, os.getuid()), [])
+            self.assertEqual(reset.not_root(root, os.getuid() + 1), ["/", "/etc", "/usr"])
+        calls = []
+
+        class Fake(reset.Reset):
+            def __init__(self, update):
+                self.update, self.mode = update, "keep"
+
+            def __getattribute__(self, name):
+                if name in ("open_top", "create", "upgrade", "discard_root", "identity", "keep", "boot",
+                            "undo_snapshot", "install_finish", "umount_root", "swap", "cleanup"):
+                    return lambda *a, **k: calls.append(name)
+                return super().__getattribute__(name)
+
+            def chroot(self, *argv, **options):
+                calls.append(("chroot", argv, options["data"]))
+
+        saved = reset.read, reset.not_root, reset.free_space
+        try:
+            reset.read = lambda path: "SCRIPT" if path == reset.FIX_OWNERS else ""
+            reset.free_space = lambda: 100 * reset.GIB
+            reset.not_root = lambda root: []
+            for update in (True, False):
+                calls.clear()
+                Fake(update).go()
+                fix = ("chroot", ("/bin/sh", "-s", "repair"), "SCRIPT")
+                self.assertIn(fix, calls)
+                self.assertLess(calls.index(fix), calls.index("keep"))
+                if update:  # upgrade() rend None ici: mises a jour impossibles, copie recommencee
+                    self.assertLess(calls.index("discard_root"), calls.index(fix))
+            reset.not_root = lambda root: ["/etc"]
+            calls.clear()
+            self.assertRaises(RuntimeError, Fake(False).go)
+            self.assertNotIn("swap", calls)
+            self.assertIn("cleanup", calls)
+        finally:
+            reset.read, reset.not_root, reset.free_space = saved
+
     def test_deletable(self):
         for name in ("@.rollback-20261229-101010", "@home.reset-20261229-101010", "@snapshots.restore-20261229-101010"):
             self.assertTrue(reset.DELETABLE.match(name), name)
